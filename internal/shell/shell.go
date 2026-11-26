@@ -72,6 +72,7 @@ type Shell struct {
 	logger     Logger
 	blockFuncs []BlockFunc
 	coreutils  CoreutilsMode
+	sandbox    *Sandbox
 }
 
 // Options for creating a new shell
@@ -83,6 +84,9 @@ type Options struct {
 	// Coreutils selects how core utilities execute. The zero value runs
 	// Turtle, used where no workspace configuration is available.
 	Coreutils CoreutilsMode
+	// Sandbox, if set, runs every external command in bubblewrap and
+	// refuses in-process redirections outside its writable paths.
+	Sandbox *Sandbox
 }
 
 // NewShell creates a new shell instance with the given options
@@ -120,6 +124,7 @@ func NewShell(opts *Options) *Shell {
 		logger:     logger,
 		blockFuncs: opts.BlockFuncs,
 		coreutils:  opts.Coreutils,
+		sandbox:    opts.Sandbox,
 	}
 }
 
@@ -464,7 +469,12 @@ func isDynamicWord(word *syntax.Word) bool {
 // newInterp creates a new interpreter with the current shell state. A nil
 // stdin is equivalent to an empty input stream.
 func (s *Shell) newInterp(stdin io.Reader, stdout, stderr io.Writer) (*interp.Runner, error) {
-	return newRunner(s.cwd, s.env, stdin, stdout, stderr, s.blockFuncs, s.coreutils)
+	return newRunner(s.cwd, s.env, stdin, stdout, stderr, s.execConfig())
+}
+
+// execConfig returns the handler configuration for this shell's runners.
+func (s *Shell) execConfig() execConfig {
+	return execConfig{blockFuncs: s.blockFuncs, coreutils: s.coreutils, sandbox: s.sandbox}
 }
 
 // updateShellFromRunner updates the shell from the interpreter after execution.

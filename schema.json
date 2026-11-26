@@ -738,6 +738,10 @@
           ],
           "description": "How core utilities run in Crush shells.",
           "default": "auto"
+        },
+        "sandbox": {
+          "$ref": "#/$defs/SandboxOptions",
+          "description": "Opt-in bubblewrap sandbox for commands the agent runs (Linux only)."
         }
       },
       "additionalProperties": false,
@@ -940,6 +944,43 @@
       "required": [
         "thinking"
       ]
+    },
+    "SandboxOptions": {
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run every command the agent executes inside a bubblewrap (bwrap) sandbox that can only write to the working directory and the writable paths. Linux only; when bwrap is unavailable commands run unsandboxed with a warning.",
+          "default": false
+        },
+        "network": {
+          "type": "boolean",
+          "description": "Allow sandboxed commands to use the network. When false they get an isolated network namespace with only loopback.",
+          "default": true
+        },
+        "writable_paths": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "~/.gradle",
+              "$HOME/.m2"
+            ]
+          },
+          "type": "array",
+          "description": "Extra paths sandboxed commands may write to, besides the working directory, /tmp and the common build and package caches. ~ and $VAR are expanded; relative paths are resolved against the working directory."
+        },
+        "read_only_paths": {
+          "items": {
+            "type": "string",
+            "examples": [
+              ".git/hooks"
+            ]
+          },
+          "type": "array",
+          "description": "Paths kept read-only even inside a writable path, e.g. to protect .git/hooks or .env in the project. ~ and $VAR are expanded; relative paths are resolved against the working directory."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     },
     "SelectedModel": {
       "properties": {

@@ -70,6 +70,12 @@ type CreatePermissionRequest struct {
 	// when Path already says what is being acted on; set it when it does
 	// not, as for a shell command, where Path is only the directory.
 	GrantKey string `json:"grant_key,omitempty"`
+	// ForcePrompt asks the user even in yolo mode and even when the tool
+	// is on the allow list, as for a file write that leaves the sandbox.
+	// Sysadmin mode, hook approvals and earlier session grants still
+	// approve it. A session that auto-approves everything (non-interactive
+	// runs) has nobody to ask, so the request is denied there.
+	ForcePrompt bool `json:"force_prompt,omitempty"`
 }
 
 type PermissionNotification struct {
@@ -300,13 +306,13 @@ func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRe
 	mode := s.mode
 	s.modeMu.RUnlock()
 
-	if mode.SkipsPrompts() {
+	if mode == PermissionModeSysadmin || (mode.SkipsPrompts() && !opts.ForcePrompt) {
 		return true, nil
 	}
 
 	// Check if the tool/action combination is in the allowlist
 	commandKey := opts.ToolName + ":" + opts.Action
-	if slices.Contains(s.allowedTools, commandKey) || slices.Contains(s.allowedTools, opts.ToolName) {
+	if !opts.ForcePrompt && (slices.Contains(s.allowedTools, commandKey) || slices.Contains(s.allowedTools, opts.ToolName)) {
 		return true, nil
 	}
 
@@ -336,6 +342,14 @@ func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRe
 	autoApprove := s.autoApproveSessions[opts.SessionID]
 	s.autoApproveSessionsMu.RUnlock()
 
+	if autoApprove && opts.ForcePrompt {
+		s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
+			SessionID:  opts.SessionID,
+			ToolCallID: opts.ToolCallID,
+			Denied:     true,
+		})
+		return false, nil
+	}
 	if autoApprove {
 		s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
 			SessionID:  opts.SessionID,

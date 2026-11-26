@@ -118,8 +118,8 @@ func ExpandValueInDir(ctx context.Context, value, dir string, env []string) (str
 				interp.Interactive(false),
 				interp.Env(expand.ListEnviron(env...)),
 				interp.Dir(s.cwd),
-				execHandlerOption(s.blockFuncs, s.coreutils),
 			}
+			runnerOpts = append(runnerOpts, handlerOptions(s.execConfig())...)
 			if strict {
 				// Match the outer NoUnset: an unset $VAR inside
 				// $(...) is also an error, not a silent empty.

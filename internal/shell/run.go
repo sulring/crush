@@ -52,6 +52,9 @@ type RunOptions struct {
 	// TermWidth is the terminal width in columns for PTY execution.
 	// Zero uses a default of 200.
 	TermWidth int
+	// Sandbox, if set, runs every external command in bubblewrap and
+	// refuses in-process redirections outside its writable paths.
+	Sandbox *Sandbox
 	// Exports, if set, is called after a successful run for each variable
 	// the command exported or changed while exported.
 	Exports func(name, value string)
@@ -96,7 +99,11 @@ func Run(ctx context.Context, opts RunOptions) (err error) {
 		return fmt.Errorf("could not parse command: %w", err)
 	}
 
-	runner, err := newRunner(opts.Cwd, opts.Env, opts.Stdin, stdout, stderr, opts.BlockFuncs, opts.Coreutils)
+	runner, err := newRunner(opts.Cwd, opts.Env, opts.Stdin, stdout, stderr, execConfig{
+		blockFuncs: opts.BlockFuncs,
+		coreutils:  opts.Coreutils,
+		sandbox:    opts.Sandbox,
+	})
 	if err != nil {
 		return fmt.Errorf("could not run command: %w", err)
 	}
@@ -225,15 +232,39 @@ func RunAndCapturePTY(ctx context.Context, opts RunOptions) (CaptureResult, erro
 // newRunner constructs an [interp.Runner] configured with the standard
 // Crush handler stack. Shared by the stateless [Run] entrypoint and the
 // stateful [Shell] so the two surfaces cannot drift.
-func newRunner(cwd string, env []string, stdin io.Reader, stdout, stderr io.Writer, blockFuncs []BlockFunc, coreutils CoreutilsMode) (*interp.Runner, error) {
+func newRunner(cwd string, env []string, stdin io.Reader, stdout, stderr io.Writer, cfg execConfig) (*interp.Runner, error) {
 	env = withNonInteractiveEnv(env)
-	return interp.New(
+	opts := []interp.RunnerOption{
 		interp.StdIO(stdin, stdout, stderr),
 		interp.Interactive(false),
 		interp.Env(expand.ListEnviron(env...)),
 		interp.Dir(cwd),
-		execHandlerOption(blockFuncs, coreutils),
-	)
+	}
+	return interp.New(append(opts, handlerOptions(cfg)...)...)
+}
+
+// execConfig is what a runner's handler stack is built from. Nested
+// runners (shell-source scripts, command substitutions) are built from the
+// same value so they enforce the same rules as their parent.
+type execConfig struct {
+	// blockFuncs is the deny list; nil disables it.
+	blockFuncs []BlockFunc
+	// coreutils selects how core utilities run. It is ignored when
+	// sandbox is set: in-process utilities would escape the sandbox.
+	coreutils CoreutilsMode
+	// sandbox, when non-nil, wraps external commands in bubblewrap.
+	sandbox *Sandbox
+}
+
+// handlerOptions returns the runner options that install the standard
+// Crush exec handler stack and, when sandboxed, the open handler that
+// keeps in-process redirections inside the sandbox's writable paths.
+func handlerOptions(cfg execConfig) []interp.RunnerOption {
+	opts := []interp.RunnerOption{execHandlerOption(cfg)}
+	if cfg.sandbox != nil {
+		opts = append(opts, interp.OpenHandler(sandboxOpenHandler(cfg.sandbox)))
+	}
+	return opts
 }
 
 // execHandlerOption returns an interp.RunnerOption that installs the
@@ -246,10 +277,10 @@ func newRunner(cwd string, env []string, stdin io.Reader, stdout, stderr io.Writ
 // isolation. Without isolation, shells like zsh that set up job control
 // when sourcing framework files can send SIGINT/SIGTERM to Crush's process
 // group and crash the parent.
-func execHandlerOption(blockFuncs []BlockFunc, coreutils CoreutilsMode) interp.RunnerOption {
-	base := processGroupExecHandler(defaultKillTimeout)
+func execHandlerOption(cfg execConfig) interp.RunnerOption {
+	base := processGroupExecHandler(defaultKillTimeout, cfg.sandbox)
 	handler := base
-	for _, mw := range slices.Backward(standardHandlers(blockFuncs, coreutils)) {
+	for _, mw := range slices.Backward(standardHandlers(cfg)) {
 		handler = mw(handler)
 	}
 	// ExecHandlers always appends DefaultExecHandler which lacks process
@@ -364,20 +395,27 @@ type execMiddleware = func(next interp.ExecHandlerFunc) interp.ExecHandlerFunc
 //     after the block list so deny rules still apply to gpg;
 //  5. optional Turtle coreutils (skipped when coreutils is off).
 //
+// When sandboxed, the pinentry and coreutils layers are left out so gpg
+// and the core utilities run as real programs inside the sandbox instead
+// of in-process, where the sandbox cannot reach them.
+//
 // What this chain can and cannot see is worth stating plainly, because it
 // is easy to assume more: it observes commands this interpreter dispatches
 // itself. A command that runs inside a *child process* — a shebang script's
 // interpreter, `sh -c`, make, a language runtime — is invisible to it. The
 // block list is a guardrail against invoking something dangerous by
 // accident, not a sandbox.
-func standardHandlers(blockFuncs []BlockFunc, coreutils CoreutilsMode) []execMiddleware {
+func standardHandlers(cfg execConfig) []execMiddleware {
 	handlers := []execMiddleware{
-		blockHandler(blockFuncs),
+		blockHandler(cfg.blockFuncs),
 		builtinHandler(),
-		scriptDispatchHandler(blockFuncs, coreutils),
-		gpgHandler(),
+		scriptDispatchHandler(cfg),
 	}
-	if mw := coreutilsHandler(coreutils); mw != nil {
+	if cfg.sandbox != nil {
+		return handlers
+	}
+	handlers = append(handlers, gpgHandler())
+	if mw := coreutilsHandler(cfg.coreutils); mw != nil {
 		handlers = append(handlers, mw)
 	}
 	return handlers
