@@ -152,6 +152,35 @@ model small anthropic/claude-3-5-haiku`)
 	require.Equal(t, "claude-3-5-haiku", small["model"])
 }
 
+func TestModelOptionalSlots(t *testing.T) {
+	t.Parallel()
+
+	result := loadScript(t, `model plan openai/gpt-4o --think
+model research anthropic/claude-haiku
+model web openai/gpt-4o-mini
+model subagent_write openai/gpt-4o
+model vision openai/gpt-4o
+option data-directory "$(model research)"`)
+
+	models := result["models"].(map[string]any)
+	for slot, want := range map[string]string{
+		"plan":           "gpt-4o",
+		"research":       "claude-haiku",
+		"web":            "gpt-4o-mini",
+		"subagent_write": "gpt-4o",
+		"vision":         "gpt-4o",
+	} {
+		require.Equal(t, want, models[slot].(map[string]any)["model"], slot)
+	}
+	require.Equal(t, true, models["plan"].(map[string]any)["think"])
+	require.Equal(t, "anthropic/claude-haiku", result["options"].(map[string]any)["data_directory"])
+
+	path := filepath.Join(t.TempDir(), "crushrc")
+	_, err := LoadShellConfig(t.Context(), path, []byte(`model bogus openai/gpt-4o`))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown subcommand")
+}
+
 // TestModelLargePrint verifies that `model large` with no argument prints the
 // current selection, capturable via command substitution.
 func TestModelLargePrint(t *testing.T) {

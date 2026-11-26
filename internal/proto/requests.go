@@ -28,6 +28,13 @@ type ConfigModelRequest struct {
 	Model     config.SelectedModel     `json:"model"`
 }
 
+// ConfigModelUnsetRequest represents a request to clear an optional model
+// slot so it falls back again.
+type ConfigModelUnsetRequest struct {
+	Scope     config.Scope             `json:"scope"`
+	ModelType config.SelectedModelType `json:"model_type"`
+}
+
 // ConfigCompactRequest represents a request to set compact mode.
 type ConfigCompactRequest struct {
 	Scope   config.Scope `json:"scope"`

@@ -147,16 +147,17 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 				return fantasy.ToolResponse{}, fmt.Errorf("error creating prompt: %s", err)
 			}
 
-			small := c.smallOnlyModels().Small
+			// The web slot, falling back to research when set, else small.
+			web := c.webModels().Large
 
-			systemPrompt, err := promptTemplate.Build(ctx, small.Model.Provider(), small.Model.Model(), c.cfg)
+			systemPrompt, err := promptTemplate.Build(ctx, web.Model.Provider(), web.Model.Model(), c.cfg)
 			if err != nil {
 				return fantasy.ToolResponse{}, fmt.Errorf("error building system prompt: %s", err)
 			}
 
-			smallProviderCfg, ok := c.cfg.Config().Providers.Get(small.ModelCfg.Provider)
+			webProviderCfg, ok := c.cfg.Config().Providers.Get(web.ModelCfg.Provider)
 			if !ok {
-				return fantasy.ToolResponse{}, errors.New("small model provider not configured")
+				return fantasy.ToolResponse{}, errors.New("web model provider not configured")
 			}
 
 			webFetchTool := tools.NewWebFetchTool(tmpDir, client)
@@ -176,8 +177,8 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 			// the user's hooks N times per delegated turn.
 
 			agent := NewSessionAgent(SessionAgentOptions{
-				Models:               c.smallOnlyModels,
-				SystemPromptPrefix:   smallProviderCfg.SystemPromptPrefix,
+				Models:               c.webModels,
+				SystemPromptPrefix:   webProviderCfg.SystemPromptPrefix,
 				SystemPrompt:         systemPrompt,
 				Cfg:                  c.cfg,
 				Prompts:              c.promptTexts,

@@ -55,9 +55,115 @@ func (s SelectedModelType) String() string {
 }
 
 const (
+	// SelectedModelTypeLarge is the main model for complex tasks.
 	SelectedModelTypeLarge SelectedModelType = "large"
+	// SelectedModelTypeSmall is the model for small, simple tasks such as
+	// titles and summaries.
 	SelectedModelTypeSmall SelectedModelType = "small"
+
+	// The slots below are optional. When one is unset, its consumer falls
+	// back as described by [SelectedModelType.Fallbacks], so a config that
+	// sets none of them behaves exactly as one with only large and small.
+
+	// SelectedModelTypePlan is the model the plan-mode main agent runs on.
+	SelectedModelTypePlan SelectedModelType = "plan"
+	// SelectedModelTypeResearch is the model read-only subagents run on.
+	SelectedModelTypeResearch SelectedModelType = "research"
+	// SelectedModelTypeWeb is the model the agentic_fetch web subagent runs
+	// on.
+	SelectedModelTypeWeb SelectedModelType = "web"
+	// SelectedModelTypeSubagentWrite is the model subagents with write
+	// access run on.
+	SelectedModelTypeSubagentWrite SelectedModelType = "subagent_write"
+	// SelectedModelTypeVision is the model used to describe images. It has
+	// no fallback: leaving it unset turns the feature off.
+	SelectedModelTypeVision SelectedModelType = "vision"
 )
+
+// AllSelectedModelTypes lists every model slot in display order: the
+// required large and small slots first, then the optional ones.
+func AllSelectedModelTypes() []SelectedModelType {
+	return []SelectedModelType{
+		SelectedModelTypeLarge,
+		SelectedModelTypeSmall,
+		SelectedModelTypePlan,
+		SelectedModelTypeResearch,
+		SelectedModelTypeWeb,
+		SelectedModelTypeSubagentWrite,
+		SelectedModelTypeVision,
+	}
+}
+
+// IsValid reports whether s names a known model slot.
+func (s SelectedModelType) IsValid() bool {
+	return slices.Contains(AllSelectedModelTypes(), s)
+}
+
+// IsOptional reports whether the slot may be left unset. Only large and
+// small are always resolved.
+func (s SelectedModelType) IsOptional() bool {
+	return s.IsValid() && s != SelectedModelTypeLarge && s != SelectedModelTypeSmall
+}
+
+// Fallbacks lists, in order, the slots consulted when s is unset. The first
+// one that is set wins; large and small always are. Fallbacks are not
+// followed transitively: web falls back to research only when research is
+// itself set, and otherwise to small, which is what it used before the
+// optional slots existed. An empty list means the slot has no fallback.
+func (s SelectedModelType) Fallbacks() []SelectedModelType {
+	switch s {
+	case SelectedModelTypePlan, SelectedModelTypeResearch, SelectedModelTypeSubagentWrite:
+		return []SelectedModelType{SelectedModelTypeLarge}
+	case SelectedModelTypeWeb:
+		return []SelectedModelType{SelectedModelTypeResearch, SelectedModelTypeSmall}
+	default:
+		return nil
+	}
+}
+
+// Label returns a short human-readable name for the slot.
+func (s SelectedModelType) Label() string {
+	switch s {
+	case SelectedModelTypeLarge:
+		return "Large"
+	case SelectedModelTypeSmall:
+		return "Small"
+	case SelectedModelTypePlan:
+		return "Plan"
+	case SelectedModelTypeResearch:
+		return "Research"
+	case SelectedModelTypeWeb:
+		return "Web"
+	case SelectedModelTypeSubagentWrite:
+		return "Subagent write"
+	case SelectedModelTypeVision:
+		return "Vision"
+	default:
+		return string(s)
+	}
+}
+
+// Description explains what the slot is used for.
+func (s SelectedModelType) Description() string {
+	switch s {
+	case SelectedModelTypeLarge:
+		return "large, complex tasks"
+	case SelectedModelTypeSmall:
+		return "small, simple tasks"
+	case SelectedModelTypePlan:
+		return "plan mode"
+	case SelectedModelTypeResearch:
+		return "read-only subagents"
+	case SelectedModelTypeWeb:
+		return "web search and fetch"
+	case SelectedModelTypeSubagentWrite:
+		return "subagents that edit files"
+	case SelectedModelTypeVision:
+		return "describing images"
+	default:
+		return ""
+	}
+}
 
 const (
 	AgentCoder string = "coder"
@@ -890,8 +996,10 @@ type HookConfig = hooks.HookConfig
 type Config struct {
 	Schema string `json:"$schema,omitempty"`
 
-	// We currently only support large/small as values here.
-	Models map[SelectedModelType]SelectedModel `json:"models,omitempty" jsonschema:"description=Model configurations for different model types,example={\"large\":{\"model\":\"gpt-4o\",\"provider\":\"openai\"}}"`
+	// Models maps a model slot to its selection. large and small are always
+	// resolved; plan, research, web, subagent_write and vision are optional
+	// and fall back as described by [SelectedModelType.Fallbacks].
+	Models map[SelectedModelType]SelectedModel `json:"models,omitempty" jsonschema:"description=Model configurations for different model types. large and small are required; plan (plan mode; falls back to large)\\, research (read-only subagents; falls back to large)\\, web (agentic fetch; falls back to research if set\\, else small)\\, subagent_write (subagents that edit files; falls back to large) and vision (image description; no fallback) are optional,example={\"large\":{\"model\":\"gpt-4o\",\"provider\":\"openai\"}}"`
 
 	// Recently used models stored in the data directory config.
 	RecentModels map[SelectedModelType][]SelectedModel `json:"recent_models,omitempty" jsonschema:"-"`
@@ -1083,6 +1191,30 @@ func (c *Config) GetModelByType(modelType SelectedModelType) *catwalk.Model {
 		return nil
 	}
 	return c.GetModel(model.Provider, model.Model)
+}
+
+// ResolveModelType returns the slot whose selection serves modelType: the
+// slot itself when it is set, otherwise the first set slot in its
+// [SelectedModelType.Fallbacks]. ok is false when neither the slot nor any
+// fallback is set, which for an optional slot without fallbacks (vision)
+// means the feature is off.
+func (c *Config) ResolveModelType(modelType SelectedModelType) (SelectedModelType, bool) {
+	for _, t := range append([]SelectedModelType{modelType}, modelType.Fallbacks()...) {
+		if _, ok := c.Models[t]; ok {
+			return t, true
+		}
+	}
+	return "", false
+}
+
+// ResolvedModel returns the selection that serves modelType after applying
+// fallbacks, and the slot it came from. See [Config.ResolveModelType].
+func (c *Config) ResolvedModel(modelType SelectedModelType) (SelectedModel, SelectedModelType, bool) {
+	t, ok := c.ResolveModelType(modelType)
+	if !ok {
+		return SelectedModel{}, "", false
+	}
+	return c.Models[t], t, true
 }
 
 func (c *Config) LargeModel() *catwalk.Model {

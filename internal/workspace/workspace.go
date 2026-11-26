@@ -252,6 +252,9 @@ type Workspace interface {
 
 	// Config mutations (proxied to server in client mode)
 	UpdatePreferredModel(scope config.Scope, modelType config.SelectedModelType, model config.SelectedModel) error
+	// UnsetPreferredModel clears an optional model slot so it falls back
+	// again. The large and small slots cannot be unset.
+	UnsetPreferredModel(scope config.Scope, modelType config.SelectedModelType) error
 	SetCompactMode(scope config.Scope, enabled bool) error
 	SetProviderAPIKey(scope config.Scope, providerID string, apiKey any) error
 	SetConfigField(scope config.Scope, key string, value any) error

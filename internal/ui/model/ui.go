@@ -51,7 +51,6 @@ import (
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/skills"
 	"github.com/charmbracelet/crush/internal/sshaskpass"
-	"github.com/charmbracelet/crush/internal/stringext"
 	"github.com/charmbracelet/crush/internal/ui/attachments"
 	"github.com/charmbracelet/crush/internal/ui/chat"
 	"github.com/charmbracelet/crush/internal/ui/common"
@@ -2747,6 +2746,10 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		if cmd := m.handleSelectModel(msg); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	case dialog.ActionUnsetModel:
+		if cmd := m.handleUnsetModel(msg); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	case dialog.ActionSelectReasoningEffort:
 		cmds = append(cmds, m.updateCoderModel(func(model *config.SelectedModel) string {
 			model.ReasoningEffort = msg.Effort
@@ -3014,7 +3017,8 @@ func (m *UI) restoreModelFromSession(msgs []message.Message) tea.Cmd {
 	})
 }
 
-// updateCoderModel applies change to the coder model's settings, saves them
+// updateCoderModel applies change to the settings of the model the main
+// agent runs on (the coder model, or the plan slot in plan mode), saves them
 // and rebuilds the agent's models. change returns the message to report.
 func (m *UI) updateCoderModel(change func(*config.SelectedModel) string) tea.Cmd {
 	cfg := m.com.Config()
@@ -3027,12 +3031,46 @@ func (m *UI) updateCoderModel(change func(*config.SelectedModel) string) tea.Cmd
 		return util.ReportError(errors.New("agent configuration not found"))
 	}
 
-	model := cfg.Models[agentCfg.Model]
+	// In plan mode the main agent runs on the plan slot when one is set, so
+	// the change belongs to that slot rather than to the coder's.
+	slot := agentCfg.Model
+	if m.agentModel.Agent == config.AgentPlan {
+		if resolved, ok := cfg.ResolveModelType(config.SelectedModelTypePlan); ok {
+			slot = resolved
+		}
+	}
+
+	model := cfg.Models[slot]
 	info := change(&model)
-	if err := m.com.Workspace.UpdatePreferredModel(config.ScopeGlobal, agentCfg.Model, model); err != nil {
+	if err := m.com.Workspace.UpdatePreferredModel(config.ScopeGlobal, slot, model); err != nil {
 		return util.ReportError(err)
 	}
 
+	info += m.nextMessageNote()
+	return m.updateAgentModelCmd(func() tea.Msg {
+		if err := m.com.Workspace.UpdateAgentModel(context.TODO()); err != nil {
+			return util.ReportError(err)()
+		}
+		return util.NewInfoMsg(info)
+	})
+}
+
+// handleUnsetModel clears an optional model slot so it falls back to its
+// default again, and rebuilds the agent's models.
+func (m *UI) handleUnsetModel(msg dialog.ActionUnsetModel) tea.Cmd {
+	m.dialog.CloseDialog(dialog.ModelsID)
+	if err := m.com.Workspace.UnsetPreferredModel(config.ScopeGlobal, msg.ModelType); err != nil {
+		return util.ReportError(err)
+	}
+
+	info := msg.ModelType.Label() + " model unset"
+	if cfg := m.com.Config(); cfg != nil {
+		if fallback, ok := cfg.ResolveModelType(msg.ModelType); ok {
+			info += ", using " + fallback.Label()
+		} else {
+			info += ", feature off"
+		}
+	}
 	info += m.nextMessageNote()
 	return m.updateAgentModelCmd(func() tea.Msg {
 		if err := m.com.Workspace.UpdateAgentModel(context.TODO()); err != nil {
@@ -3155,7 +3193,7 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 		}
 
 		var (
-			modelType = stringext.Capitalize(string(msg.ModelType))
+			modelType = msg.ModelType.Label()
 			modelName = msg.Model.Model
 		)
 		if catwalkModel := cfg.GetModel(msg.Model.Provider, msg.Model.Model); catwalkModel != nil && catwalkModel.Name != "" {
@@ -5130,7 +5168,10 @@ func (m *UI) applyModeSwitch(msg modeSwitchedMsg) []tea.Cmd {
 	// before this switch, and followMainAgent would then switch back.
 	m.busyFetchGen++
 	m.setEditorPrompt(m.permModeCached())
-	var cmds []tea.Cmd
+	// The plan agent may run on its own model slot, so re-probe the model
+	// now rather than waiting for the TTL: the header must name the model
+	// the newly active agent runs on.
+	cmds := []tea.Cmd{agentModelChangedCmd}
 	if msg.continueSessionID != "" && m.session != nil && m.session.ID == msg.continueSessionID {
 		cmds = append(cmds, m.sendMessageInternal("Implement the plan.", true))
 	}

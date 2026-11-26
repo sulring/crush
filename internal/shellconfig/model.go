@@ -25,31 +25,39 @@ import (
 //	    [--frequency-penalty F] [--presence-penalty F]
 //	    [--provider-options JSON]
 //	model small [<provider>/<id>] [...]
+//	model plan|research|web|subagent_write|vision [<provider>/<id>] [...]
 //
 // "add" registers a model on an existing provider (the provider must have
-// been declared with `provider add` first). "remove" removes it. "large" and
-// "small" set the selected model for that slot, or print the current
-// selection as <provider>/<id> when given no argument.
+// been declared with `provider add` first). "remove" removes it. A slot name
+// sets the selected model for that slot, or prints the current selection as
+// <provider>/<id> when given no argument. large and small are required; the
+// other slots are optional and fall back when unset (see
+// config.SelectedModelType.Fallbacks).
 func handleModel(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	b := configBuilderFromCtx(ctx)
 	if b == nil {
 		return nil
 	}
+	slots := strings.Join(modelSlots, "|")
 	if len(args) < 2 {
-		return usage(stderr, "usage: model add|remove <provider>/<id> | model large|small [<provider>/<id>]")
+		return usage(stderr, "usage: model add|remove <provider>/<id> | model "+slots+" [<provider>/<id>]")
 	}
 
-	switch args[1] {
-	case "add":
+	switch {
+	case args[1] == "add":
 		return modelAdd(b, args, stderr)
-	case "remove", "rm":
+	case args[1] == "remove", args[1] == "rm":
 		return modelRemove(b, args, stderr)
-	case "large", "small":
+	case slices.Contains(modelSlots, args[1]):
 		return modelSelect(b, args, stdout, stderr)
 	default:
-		return usage(stderr, fmt.Sprintf("model: unknown subcommand %q (expected add, remove, large, or small)", args[1]))
+		return usage(stderr, fmt.Sprintf("model: unknown subcommand %q (expected add, remove, or one of %s)", args[1], strings.Join(modelSlots, ", ")))
 	}
 }
+
+// modelSlots lists the model slots `model <slot>` selects. It mirrors
+// config.AllSelectedModelTypes, which this package cannot import.
+var modelSlots = []string{"large", "small", "plan", "research", "web", "subagent_write", "vision"}
 
 // splitProviderModel splits "provider/id" on the first slash. Model ids may
 // themselves contain slashes, so only the first separates provider from id.
@@ -158,7 +166,7 @@ func modelRemove(b *ConfigBuilder, args []string, stderr io.Writer) error {
 	return nil
 }
 
-// modelSelectFlags is the declarative flag surface for `model large`/`small`.
+// modelSelectFlags is the declarative flag surface for `model <slot>`.
 var modelSelectFlags = []flagSpec{
 	{name: "--think", jsonKey: "think", kind: flagBoolTrue, op: opSet},
 	{name: "--reasoning-effort", jsonKey: "reasoning_effort", kind: flagString, op: opSet},

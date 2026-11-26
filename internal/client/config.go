@@ -61,6 +61,22 @@ func (c *Client) UpdatePreferredModel(ctx context.Context, id string, scope conf
 	return nil
 }
 
+// UnsetPreferredModel clears an optional model slot on the server.
+func (c *Client) UnsetPreferredModel(ctx context.Context, id string, scope config.Scope, modelType config.SelectedModelType) error {
+	rsp, err := c.post(ctx, fmt.Sprintf("/workspaces/%s/config/model/unset", id), nil, jsonBody(proto.ConfigModelUnsetRequest{
+		Scope:     scope,
+		ModelType: modelType,
+	}), http.Header{"Content-Type": []string{"application/json"}})
+	if err != nil {
+		return fmt.Errorf("failed to unset preferred model: %w", err)
+	}
+	defer rsp.Body.Close()
+	if rsp.StatusCode != http.StatusOK {
+		return fmt.Errorf("failed to unset preferred model: status code %d", rsp.StatusCode)
+	}
+	return nil
+}
+
 // SetCompactMode sets compact mode on the server.
 func (c *Client) SetCompactMode(ctx context.Context, id string, scope config.Scope, enabled bool) error {
 	rsp, err := c.post(ctx, fmt.Sprintf("/workspaces/%s/config/compact", id), nil, jsonBody(struct {

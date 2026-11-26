@@ -135,6 +135,20 @@ func (b *Backend) UpdatePreferredModel(workspaceID string, scope config.Scope, m
 	return nil
 }
 
+// UnsetPreferredModel clears an optional model slot and removes it from
+// the config file at the given scope.
+func (b *Backend) UnsetPreferredModel(workspaceID string, scope config.Scope, modelType config.SelectedModelType) error {
+	ws, err := b.GetWorkspace(workspaceID)
+	if err != nil {
+		return err
+	}
+	if err := ws.Cfg.UnsetPreferredModel(scope, modelType); err != nil {
+		return err
+	}
+	publishConfigChanged(ws)
+	return nil
+}
+
 // SetCompactMode sets the compact mode setting and persists it.
 func (b *Backend) SetCompactMode(workspaceID string, scope config.Scope, enabled bool) error {
 	ws, err := b.GetWorkspace(workspaceID)

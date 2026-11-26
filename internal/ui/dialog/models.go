@@ -17,55 +17,66 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// ModelType represents the type of model to select.
+// ModelType represents the model slot being selected. The values follow
+// [config.AllSelectedModelTypes].
 type ModelType int
 
 const (
 	ModelTypeLarge ModelType = iota
 	ModelTypeSmall
+	ModelTypePlan
+	ModelTypeResearch
+	ModelTypeWeb
+	ModelTypeSubagentWrite
+	ModelTypeVision
 )
+
+// modelTypeCount is the number of model slots the dialog cycles through.
+const modelTypeCount = int(ModelTypeVision) + 1
 
 // String returns the string representation of the [ModelType].
 func (mt ModelType) String() string {
-	switch mt {
-	case ModelTypeLarge:
-		return "Large Task"
-	case ModelTypeSmall:
-		return "Small Task"
-	default:
-		return "Unknown"
+	if t := mt.Config(); t != "" {
+		return t.Label()
 	}
+	return "Unknown"
 }
 
 // Config returns the corresponding config model type.
 func (mt ModelType) Config() config.SelectedModelType {
-	switch mt {
-	case ModelTypeLarge:
-		return config.SelectedModelTypeLarge
-	case ModelTypeSmall:
-		return config.SelectedModelTypeSmall
-	default:
+	types := config.AllSelectedModelTypes()
+	if int(mt) < 0 || int(mt) >= len(types) {
 		return ""
 	}
+	return types[mt]
 }
 
-// Placeholder returns the input placeholder for the model type.
-func (mt ModelType) Placeholder() string {
-	switch mt {
-	case ModelTypeLarge:
-		return largeModelInputPlaceholder
-	case ModelTypeSmall:
-		return smallModelInputPlaceholder
-	default:
+// Next returns the slot after mt, wrapping around; delta -1 goes back.
+func (mt ModelType) Next(delta int) ModelType {
+	return ModelType(((int(mt)+delta)%modelTypeCount + modelTypeCount) % modelTypeCount)
+}
+
+// Placeholder returns the input placeholder for the model type. For an
+// optional slot that is unset, it names what the slot falls back to.
+func (mt ModelType) Placeholder(cfg *config.Config) string {
+	t := mt.Config()
+	if t == "" {
 		return ""
 	}
+	text := "Choose a model for " + t.Description()
+	if !t.IsOptional() || cfg == nil {
+		return text
+	}
+	if _, set := cfg.Models[t]; set {
+		return text
+	}
+	if fallback, ok := cfg.ResolveModelType(t); ok {
+		return fmt.Sprintf("%s (unset: uses %s)", text, fallback.Label())
+	}
+	return text + " (unset: off)"
 }
 
-const (
-	onboardingModelInputPlaceholder = "Find your fave"
-	largeModelInputPlaceholder      = "Choose a model for large, complex tasks"
-	smallModelInputPlaceholder      = "Choose a model for small, simple tasks"
-)
+const onboardingModelInputPlaceholder = "Find your fave"
 
 // ModelsID is the identifier for the model selection dialog.
 const ModelsID = "models"
@@ -82,6 +93,7 @@ type Models struct {
 
 	keyMap struct {
 		Tab      key.Binding
+		Unset    key.Binding
 		UpDown   key.Binding
 		Select   key.Binding
 		Edit     key.Binding
@@ -119,7 +131,11 @@ func NewModels(com *common.Common, isOnboarding bool) (*Models, error) {
 
 	m.keyMap.Tab = key.NewBinding(
 		key.WithKeys("tab", "shift+tab"),
-		key.WithHelp("tab", "toggle type"),
+		key.WithHelp("tab", "switch slot"),
+	)
+	m.keyMap.Unset = key.NewBinding(
+		key.WithKeys("ctrl+r"),
+		key.WithHelp("ctrl+r", "use default"),
 	)
 	m.keyMap.Select = key.NewBinding(
 		key.WithKeys("enter", "ctrl+y"),
@@ -212,14 +228,19 @@ func (m *Models) HandleMsg(msg tea.Msg) Action {
 			if m.isOnboarding {
 				break
 			}
-			if m.modelType == ModelTypeLarge {
-				m.modelType = ModelTypeSmall
-			} else {
-				m.modelType = ModelTypeLarge
+			delta := 1
+			if msg.String() == "shift+tab" {
+				delta = -1
 			}
+			m.modelType = m.modelType.Next(delta)
 			if err := m.setProviderItems(); err != nil {
 				return util.ReportError(err)
 			}
+		case key.Matches(msg, m.keyMap.Unset):
+			if !m.canUnset() {
+				break
+			}
+			return ActionUnsetModel{ModelType: m.modelType.Config()}
 		default:
 			prevValue := m.input.Value()
 			var cmd tea.Cmd
@@ -242,24 +263,33 @@ func (m *Models) Cursor() *tea.Cursor {
 	return InputCursor(m.com.Styles, m.input.Cursor())
 }
 
-// modelTypeRadioView returns the radio view for model type selection.
-func (m *Models) modelTypeRadioView() string {
+// canUnset reports whether the current slot is optional and set, so it can
+// be cleared back to its default.
+func (m *Models) canUnset() bool {
+	if m.isOnboarding {
+		return false
+	}
+	t := m.modelType.Config()
+	if !t.IsOptional() {
+		return false
+	}
+	cfg := m.com.Config()
+	if cfg == nil {
+		return false
+	}
+	_, set := cfg.Models[t]
+	return set
+}
+
+// modelTypeSelectorView renders the slot selector shown beside the title:
+// "‹ Plan › 3/7". Seven radios would not fit beside the title, so the
+// slots are cycled with tab and shift+tab instead.
+func (m *Models) modelTypeSelectorView() string {
 	t := m.com.Styles
 	textStyle := t.Radio.Label
-	largeRadioStyle := t.Radio.Off
-	smallRadioStyle := t.Radio.Off
-	if m.modelType == ModelTypeLarge {
-		largeRadioStyle = t.Radio.On
-	} else {
-		smallRadioStyle = t.Radio.On
-	}
-
-	largeRadio := largeRadioStyle.Padding(0, 1).Render()
-	smallRadio := smallRadioStyle.Padding(0, 1).Render()
-
-	return fmt.Sprintf("%s%s  %s%s",
-		largeRadio, textStyle.Render(ModelTypeLarge.String()),
-		smallRadio, textStyle.Render(ModelTypeSmall.String()))
+	return textStyle.Render("‹ ") +
+		t.Dialog.PrimaryText.Render(m.modelType.String()) +
+		textStyle.Render(fmt.Sprintf(" › %d/%d", int(m.modelType)+1, modelTypeCount))
 }
 
 // Draw implements [Dialog].
@@ -274,7 +304,7 @@ func (m *Models) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 
 	rc := NewRenderContext(t, width)
 	rc.Title = "Switch Model"
-	rc.TitleInfo = m.modelTypeRadioView()
+	rc.TitleInfo = m.modelTypeSelectorView()
 
 	if m.isOnboarding {
 		titleText := t.Dialog.PrimaryText.Render("To start, let's choose a provider and model.")
@@ -318,6 +348,9 @@ func (m *Models) ShortHelp() []key.Binding {
 		m.keyMap.UpDown,
 		m.keyMap.Tab,
 		m.keyMap.Select,
+	}
+	if m.canUnset() {
+		h = append(h, m.keyMap.Unset)
 	}
 	if m.isSelectedConfigured() {
 		h = append(h, m.keyMap.Edit)
@@ -517,7 +550,7 @@ func (m *Models) setProviderItems() error {
 
 	// Update placeholder based on model type
 	if !m.isOnboarding {
-		m.input.Placeholder = m.modelType.Placeholder()
+		m.input.Placeholder = m.modelType.Placeholder(cfg)
 	}
 
 	return nil
