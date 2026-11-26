@@ -202,6 +202,11 @@ func NewViewTool(
 
 			isSupportedImage, mimeType := getImageMimeType(filePath)
 			if isSupportedImage {
+				// describe_image reads the file itself, with its own size
+				// limit, so point the model at it before the view limit.
+				if !GetSupportsImagesFromContext(ctx) && GetDescribeImageFromContext(ctx) {
+					return describeImageFileResponse(filePath), nil
+				}
 				if fileInfo.Size() > MaxViewSize {
 					return fantasy.NewTextErrorResponse(fmt.Sprintf("Image file is too large (%d bytes). Maximum size is %d bytes",
 						fileInfo.Size(), MaxViewSize)), nil

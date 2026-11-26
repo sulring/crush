@@ -1092,6 +1092,10 @@ func (c *coordinator) effectiveToolNames(agentCfg config.Agent, isSubAgent bool)
 			return isSubAgent || c.interactive
 		case AgentDispatchToolName, AgentSendToolName, AgentStatusToolName, AgentStopToolName:
 			return isSubAgent || !c.interactive
+		case tools.DescribeImageToolName:
+			// Nothing to describe with until the vision slot is set.
+			_, ok := c.visionModel()
+			return !ok
 		}
 		return false
 	})
@@ -1133,6 +1137,12 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 			return nil, err
 		}
 		allTools = append(allTools, agenticFetchTool)
+	}
+
+	// A model without vision asks the vision slot's model about images,
+	// which only makes sense while the vision slot is set.
+	if slices.Contains(allowed, tools.DescribeImageToolName) && c.needsDescribeImage(parentModel) {
+		allTools = append(allTools, c.describeImageTool())
 	}
 
 	// Get the model name for the agent

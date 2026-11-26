@@ -4442,6 +4442,9 @@ func (m *UI) inlineFocusHelp() key.Binding {
 	return tab
 }
 
+// currentModelSupportsImages reports whether images can be attached: the
+// current model sees them, or it can ask the vision slot's model about
+// them through the describe_image tool.
 func (m *UI) currentModelSupportsImages() bool {
 	cfg := m.com.Config()
 	if cfg == nil {
@@ -4452,7 +4455,14 @@ func (m *UI) currentModelSupportsImages() bool {
 		return false
 	}
 	model := cfg.GetModelByType(agentCfg.Model)
-	return model != nil && model.Capabilities.Vision
+	if model == nil {
+		return false
+	}
+	if model.Capabilities.Vision {
+		return true
+	}
+	return slices.Contains(agentCfg.AllowedTools, agenttools.DescribeImageToolName) &&
+		cfg.GetModelByType(config.SelectedModelTypeVision) != nil
 }
 
 func (m *UI) currentModelSupportsAudio() bool {

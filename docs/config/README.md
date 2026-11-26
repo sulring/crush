@@ -263,6 +263,13 @@ none of them behaves exactly as before.
 | `subagent_write` | subagents that can edit files              | `large`                      |
 | `vision`         | describing images                          | nothing; the feature is off  |
 
+When the active model cannot see images and `vision` is set, images are not
+dropped: the model sees a placeholder such as
+`[Image "PASTED IMAGE #1" (ref att:<id>:0) is not visible to you. ...]` and
+gets a `describe_image` tool. Each call sends the vision model only a short
+fixed system prompt, the image, and the question asked; it never sees the
+session. A model that can see images gets them directly, as before.
+
 A model override passed to a single `agent_dispatch` call still wins over
 these slots. In the TUI, the model picker cycles slots with `tab` and
 `shift+tab`, and `ctrl+r` clears an optional slot back to its default. An

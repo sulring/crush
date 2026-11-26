@@ -921,6 +921,11 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 	// Copy mutable fields under lock to avoid races with SetTools.
 	agentTools := filterToolsForChannel(a.tools.Copy(), call.Channel, mcp.GetStates())
 	largeModel := call.Model
+	media := a.promptMediaFor(largeModel, agentTools)
+	if media.images {
+		// A model that sees images has no use for a vision model.
+		agentTools = withoutTool(agentTools, tools.DescribeImageToolName)
+	}
 	systemPrompt := a.systemPrompt.Get()
 	promptPrefix := a.systemPromptPrefix.Get()
 	var instructions strings.Builder
@@ -975,7 +980,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 	// Add the user message to the session. The context sent ahead of the
 	// prompt is stored with it so later requests replay the same text.
 	modelContext := hostContextPrompt(call.HostContext) + notesPrompt(a.takeNotes(call.SessionID))
-	_, err = a.createUserMessage(ctx, call, modelContext)
+	userMsg, err := a.createUserMessage(ctx, call, modelContext)
 	if err != nil {
 		return nil, err
 	}
@@ -986,7 +991,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 	// mutex above for both the accepted and in-process paths.
 	ctx = context.WithValue(ctx, tools.SessionIDContextKey, call.SessionID)
 
-	history, files := a.preparePrompt(msgs, largeModel.CatwalkCfg.Capabilities.Vision, largeModel.CatwalkCfg.Capabilities.Audio, call.Attachments...)
+	history, files := a.preparePrompt(msgs, media, call.Attachments...)
 
 	startTime := time.Now()
 	a.eventPromptSent(call.SessionID)
@@ -1012,7 +1017,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		maxOutputTokens = &call.MaxOutputTokens
 	}
 	result, err = agent.Stream(genCtx, fantasy.AgentStreamCall{
-		Prompt:           modelContext + message.PromptWithTextAttachments(call.Prompt, call.Attachments),
+		Prompt:           modelContext + message.PromptWithTextAttachments(call.Prompt, call.Attachments) + attachmentPlaceholders(userMsg.ID, call.Attachments, media),
 		Files:            files,
 		Messages:         history,
 		Headers:          sessionHeaders(call.SessionID),
@@ -1031,6 +1036,9 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 				callContext,
 				filterToolsForChannel(a.tools.Copy(), call.Channel, mcp.GetStates()),
 			)
+			if media.images {
+				prepared.Tools = withoutTool(prepared.Tools, tools.DescribeImageToolName)
+			}
 
 			// Drain queued follow-up prompts for this step. Calls covered
 			// by a cancel recorded while they sat in the queue are dropped:
@@ -1051,7 +1059,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 				if createErr != nil {
 					return callContext, prepared, createErr
 				}
-				foldedMessages = append(foldedMessages, userMessage.ToAIMessage()...)
+				foldedMessages = append(foldedMessages, adaptUserMedia(&userMessage, userMessage.ToAIMessage(), media)...)
 			}
 
 			if len(foldedMessages) > 0 {
@@ -1067,7 +1075,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 			}
 
 			prepared.Messages = dropEmptyToolMedia(prepared.Messages)
-			prepared.Messages = a.workaroundProviderMediaLimitations(prepared.Messages, largeModel)
+			prepared.Messages = a.workaroundProviderMediaLimitations(prepared.Messages, largeModel, media.describe)
 
 			lastSystemRoleInx := 0
 			systemMessageUpdated := false
@@ -1107,6 +1115,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 			callContext = context.WithValue(callContext, tools.MessageIDContextKey, assistantMsg.ID)
 			callContext = context.WithValue(callContext, tools.ChannelContextKey, call.Channel)
 			callContext = context.WithValue(callContext, tools.SupportsImagesContextKey, largeModel.CatwalkCfg.Capabilities.Vision)
+			callContext = context.WithValue(callContext, tools.DescribeImageContextKey, media.describe)
 			callContext = context.WithValue(callContext, tools.ModelNameContextKey, largeModel.CatwalkCfg.Name)
 			currentAssistant = &assistantMsg
 			return callContext, prepared, err
@@ -1566,7 +1575,7 @@ func (a *sessionAgent) summarize(ctx context.Context, largeModel Model, sessionI
 		return fmt.Errorf("%w: %s", ErrCompactionBlocked, pre.Reason)
 	}
 
-	aiMsgs, _ := a.preparePrompt(msgs, largeModel.CatwalkCfg.Capabilities.Vision, largeModel.CatwalkCfg.Capabilities.Audio)
+	aiMsgs, _ := a.preparePrompt(msgs, a.promptMediaFor(largeModel, a.tools.Copy()))
 
 	genCtx, cancel := context.WithCancel(ctx)
 	ac := &activeCancel{cancel: cancel}
@@ -1762,7 +1771,89 @@ func (a *sessionAgent) createUserMessage(ctx context.Context, call SessionAgentC
 	return msg, nil
 }
 
-func (a *sessionAgent) preparePrompt(msgs []message.Message, supportsImages, supportsAudio bool, attachments ...message.Attachment) ([]fantasy.Message, []fantasy.FilePart) {
+// promptMedia is the media a turn's model can take.
+type promptMedia struct {
+	images, audio bool
+	// describe replaces each image the model cannot see with a
+	// placeholder that points at the describe_image tool, instead of
+	// dropping it. Only meaningful when images is false.
+	describe bool
+}
+
+// promptMediaFor reports the media model can take, given the tools the
+// turn runs with.
+func (a *sessionAgent) promptMediaFor(model Model, agentTools []fantasy.AgentTool) promptMedia {
+	vision := model.CatwalkCfg.Capabilities.Vision
+	return promptMedia{
+		images:   vision,
+		audio:    model.CatwalkCfg.Capabilities.Audio,
+		describe: !vision && hasTool(agentTools, tools.DescribeImageToolName),
+	}
+}
+
+// hasTool reports whether a tool list holds the named tool.
+func hasTool(agentTools []fantasy.AgentTool, name string) bool {
+	return slices.ContainsFunc(agentTools, func(t fantasy.AgentTool) bool {
+		return t.Info().Name == name
+	})
+}
+
+// withoutTool drops the named tool from a tool list.
+func withoutTool(agentTools []fantasy.AgentTool, name string) []fantasy.AgentTool {
+	return slices.DeleteFunc(agentTools, func(t fantasy.AgentTool) bool {
+		return t.Info().Name == name
+	})
+}
+
+// adaptUserMedia fits the model messages of stored user message m to the
+// media the model can take. A model without vision gets the message's
+// images (and, as before, its audio) removed; with describe, each image is
+// replaced by a placeholder naming its att: reference.
+func adaptUserMedia(m *message.Message, aiMsgs []fantasy.Message, media promptMedia) []fantasy.Message {
+	if media.images {
+		return aiMsgs
+	}
+	var placeholders []fantasy.MessagePart
+	if media.describe {
+		for i, bc := range m.BinaryContent() {
+			if strings.HasPrefix(bc.MIMEType, "image/") {
+				placeholders = append(placeholders, fantasy.TextPart{
+					Text: tools.ImagePlaceholder(bc.Path, tools.AttachmentImageRef(m.ID, i)),
+				})
+			}
+		}
+	}
+	for i := range aiMsgs {
+		if aiMsgs[i].Role != fantasy.MessageRoleUser {
+			continue
+		}
+		aiMsgs[i].Content = append(filterFileParts(aiMsgs[i].Content), placeholders...)
+		placeholders = nil
+	}
+	return aiMsgs
+}
+
+// attachmentPlaceholders returns the placeholders that stand in for the
+// image attachments of a turn's prompt, stored as user message messageID,
+// when the model cannot see them. Attachments are stored in order, so the
+// i-th attachment is the message's i-th binary part.
+func attachmentPlaceholders(messageID string, attachments []message.Attachment, media promptMedia) string {
+	if media.images || !media.describe {
+		return ""
+	}
+	var sb strings.Builder
+	for i, att := range attachments {
+		if !att.IsImage() {
+			continue
+		}
+		sb.WriteString("\n\n")
+		sb.WriteString(tools.ImagePlaceholder(cmp.Or(att.FileName, att.FilePath), tools.AttachmentImageRef(messageID, i)))
+	}
+	return sb.String()
+}
+
+func (a *sessionAgent) preparePrompt(msgs []message.Message, media promptMedia, attachments ...message.Attachment) ([]fantasy.Message, []fantasy.FilePart) {
+	supportsImages, supportsAudio := media.images, media.audio
 	var history []fantasy.Message
 	if !a.isSubAgent {
 		history = append(history, fantasy.NewUserMessage(
@@ -1844,12 +1935,8 @@ If not, please feel free to ignore. Again do not mention this message to the use
 			continue
 		}
 		aiMsgs := m.ToAIMessage()
-		if !supportsImages {
-			for i := range aiMsgs {
-				if aiMsgs[i].Role == fantasy.MessageRoleUser {
-					aiMsgs[i].Content = filterFileParts(aiMsgs[i].Content)
-				}
-			}
+		if m.Role == message.User {
+			aiMsgs = adaptUserMedia(&m, aiMsgs, media)
 		}
 		history = append(history, aiMsgs...)
 
@@ -2080,7 +2167,29 @@ func (a *sessionAgent) generateTitle(ctx context.Context, sessionID string, user
 		title = cmp.Or(fallback, DefaultSessionName)
 	}
 
-	// Calculate usage and cost.
+	cost := a.resultCost(model, resp)
+
+	promptTokens := contextTokens(resp.TotalUsage)
+	completionTokens := resp.TotalUsage.OutputTokens
+
+	// Atomically update only title and usage fields to avoid overriding other
+	// concurrent session updates.
+	saveErr := a.sessions.UpdateTitleAndUsage(ctx, sessionID, title, promptTokens, completionTokens, cost)
+	if saveErr != nil {
+		slog.Error("Failed to save session title and usage", "error", saveErr)
+		return
+	}
+	titleSaved = true
+}
+
+// resultCost is what a one-off call, such as title generation, cost, as
+// the session is billed for it: the provider-reported cost when OpenRouter
+// or Hyper Prism report one, otherwise the model's pricing, and nothing on
+// a flat-rate provider.
+func (a *sessionAgent) resultCost(model Model, resp *fantasy.AgentResult) float64 {
+	if model.FlatRate {
+		return 0
+	}
 	var overrideCost *float64
 	for _, step := range resp.Steps {
 		stepCost := a.openrouterCost(step.ProviderMetadata)
@@ -2095,30 +2204,10 @@ func (a *sessionAgent) generateTitle(ctx context.Context, sessionID string, user
 	if hyperCost := a.hyperStepsCost(model, resp.Steps); hyperCost != nil {
 		overrideCost = hyperCost
 	}
-
-	cost := usageCost(model.CatwalkCfg.Pricing, resp.TotalUsage)
-
-	// Use override cost if available (e.g., from OpenRouter or Hyper Prism).
 	if overrideCost != nil {
-		cost = *overrideCost
+		return *overrideCost
 	}
-
-	// Skip cost accumulation
-	if model.FlatRate {
-		cost = 0
-	}
-
-	promptTokens := contextTokens(resp.TotalUsage)
-	completionTokens := resp.TotalUsage.OutputTokens
-
-	// Atomically update only title and usage fields to avoid overriding other
-	// concurrent session updates.
-	saveErr := a.sessions.UpdateTitleAndUsage(ctx, sessionID, title, promptTokens, completionTokens, cost)
-	if saveErr != nil {
-		slog.Error("Failed to save session title and usage", "error", saveErr)
-		return
-	}
-	titleSaved = true
+	return usageCost(model.CatwalkCfg.Pricing, resp.TotalUsage)
 }
 
 func (a *sessionAgent) openrouterCost(metadata fantasy.ProviderMetadata) *float64 {
@@ -2519,22 +2608,25 @@ func (a *sessionAgent) convertToToolResult(result fantasy.ToolResultContent) mes
 //  3. This maintains the tool execution flow while working around API limitations
 //
 // Anthropic and Bedrock support images natively in tool results, so we skip
-// this workaround for them.
+// this workaround for them, unless the model cannot see images at all.
+//
+// A model without vision never gets the media. With describe set, an image
+// is replaced by a placeholder naming its tool: reference, so the model can
+// ask the describe_image tool about it; anything else becomes a notice.
 //
 // Example transformation:
 //
 //	BEFORE: [tool result: image data]
 //	AFTER:  [tool result: "Image loaded - see attached"], [user: image attachment]
-func (a *sessionAgent) workaroundProviderMediaLimitations(messages []fantasy.Message, largeModel Model) []fantasy.Message {
+func (a *sessionAgent) workaroundProviderMediaLimitations(messages []fantasy.Message, largeModel Model, describe bool) []fantasy.Message {
 	providerSupportsMedia := largeModel.ModelCfg.Provider == string(catwalk.InferenceProviderAnthropic) ||
 		largeModel.ModelCfg.Provider == string(catwalk.InferenceProviderBedrock) ||
 		largeModel.ModelCfg.Provider == string(catwalk.InferenceProviderBedrockEurope)
 
-	if providerSupportsMedia {
+	supportsImages := largeModel.CatwalkCfg.Capabilities.Vision
+	if providerSupportsMedia && supportsImages {
 		return messages
 	}
-
-	supportsImages := largeModel.CatwalkCfg.Capabilities.Vision
 
 	convertedMessages := make([]fantasy.Message, 0, len(messages))
 
@@ -2560,10 +2652,14 @@ func (a *sessionAgent) workaroundProviderMediaLimitations(messages []fantasy.Mes
 					// placeholder and skip creating a synthetic user
 					// message with FilePart, which would brick the
 					// session on text-only models.
+					placeholder := "[Image/media content not supported by this model]"
+					if describe && strings.HasPrefix(media.MediaType, "image/") {
+						placeholder = tools.ImagePlaceholder("tool result", tools.ToolImageRef(toolResult.ToolCallID))
+					}
 					textParts = append(textParts, fantasy.ToolResultPart{
 						ToolCallID: toolResult.ToolCallID,
 						Output: fantasy.ToolResultOutputContentText{
-							Text: "[Image/media content not supported by this model]",
+							Text: placeholder,
 						},
 						ProviderOptions: toolResult.ProviderOptions,
 					})

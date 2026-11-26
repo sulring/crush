@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"charm.land/fantasy"
 	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
@@ -139,7 +140,11 @@ func (m *Tool) Run(ctx context.Context, params fantasy.ToolCall) (fantasy.ToolRe
 
 	switch result.Type {
 	case "image", "media":
-		if !GetSupportsImagesFromContext(ctx) {
+		// A model that cannot see images still gets an image when it can
+		// ask describe_image about it: the result is stored, and the
+		// request shows the model a placeholder pointing at it instead.
+		describable := GetDescribeImageFromContext(ctx) && strings.HasPrefix(result.MediaType, "image/")
+		if !GetSupportsImagesFromContext(ctx) && !describable {
 			return UnsupportedMediaResponse(GetModelNameFromContext(ctx)), nil
 		}
 

@@ -295,6 +295,8 @@ func NewToolMessageItem(
 		item = NewAgentControlToolMessageItem(sty, toolCall, result, canceled)
 	case tools.AgenticFetchToolName:
 		item = NewAgenticFetchToolMessageItem(sty, toolCall, result, canceled)
+	case tools.DescribeImageToolName:
+		item = NewDescribeImageToolMessageItem(sty, toolCall, result, canceled)
 	case tools.WebFetchToolName:
 		item = NewWebFetchToolMessageItem(sty, toolCall, result, canceled)
 	case tools.WebSearchToolName:
@@ -1488,6 +1490,11 @@ func (t *baseToolMessageItem) formatParametersForCopy() string {
 			}
 			return strings.Join(parts, "\n")
 		}
+	case tools.DescribeImageToolName:
+		var params tools.DescribeImageParams
+		if json.Unmarshal([]byte(t.toolCall.Input), &params) == nil {
+			return fmt.Sprintf("**Image:** %s\n**Question:** %s", params.Image, params.Question)
+		}
 	case tools.AgenticFetchToolName:
 		var params tools.AgenticFetchParams
 		if json.Unmarshal([]byte(t.toolCall.Input), &params) == nil {
@@ -1989,6 +1996,8 @@ func prettifyToolName(name string) string {
 		return "Fetch"
 	case tools.AgenticFetchToolName:
 		return "Agentic Fetch"
+	case tools.DescribeImageToolName:
+		return "Describe Image"
 	case tools.WebFetchToolName:
 		return "Fetch"
 	case tools.WebSearchToolName:

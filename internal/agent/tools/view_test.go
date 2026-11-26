@@ -173,6 +173,26 @@ func TestViewToolBlocksOversizedImages(t *testing.T) {
 	require.Contains(t, resp.Content, "Image file is too large")
 }
 
+func TestViewToolPointsTextOnlyModelsAtDescribeImage(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	filePath := filepath.Join(workingDir, "shot.png")
+	require.NoError(t, os.WriteFile(filePath, []byte("png"), 0o644))
+
+	tool := newViewToolForTest(workingDir)
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+	resp := runViewTool(t, tool, ctx, ViewParams{FilePath: filePath})
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "does not support image data")
+
+	ctx = context.WithValue(ctx, DescribeImageContextKey, true)
+	resp = runViewTool(t, tool, ctx, ViewParams{FilePath: filePath})
+	require.False(t, resp.IsError)
+	require.Contains(t, resp.Content, `Call describe_image with image="`+filePath+`"`)
+}
+
 func TestReadTextFileEnforcesMaxContentSize(t *testing.T) {
 	t.Parallel()
 

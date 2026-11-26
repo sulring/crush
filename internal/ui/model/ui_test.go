@@ -89,6 +89,40 @@ func TestCurrentModelSupportsImages(t *testing.T) {
 		ui := newTestUIWithConfig(t, cfg)
 		require.True(t, ui.currentModelSupportsImages())
 	})
+
+	t.Run("a vision slot lets a text-only model take images", func(t *testing.T) {
+		t.Parallel()
+
+		providers := csync.NewMap[string, config.ProviderConfig]()
+		providers.Set("test-provider", config.ProviderConfig{
+			ID: "test-provider",
+			Models: []catwalk.Model{
+				{ID: "text-model"},
+				{ID: "vision-model", Capabilities: catwalk.Capabilities{Vision: true}},
+			},
+		})
+		newCfg := func(withSlot bool, allowed ...string) *config.Config {
+			models := map[config.SelectedModelType]config.SelectedModel{
+				config.SelectedModelTypeLarge: {Provider: "test-provider", Model: "text-model"},
+			}
+			if withSlot {
+				models[config.SelectedModelTypeVision] = config.SelectedModel{Provider: "test-provider", Model: "vision-model"}
+			}
+			return &config.Config{
+				Models:    models,
+				Providers: providers,
+				Agents: map[string]config.Agent{
+					config.AgentCoder: {Model: config.SelectedModelTypeLarge, AllowedTools: allowed},
+				},
+			}
+		}
+
+		require.False(t, newTestUIWithConfig(t, newCfg(false, "describe_image")).currentModelSupportsImages(),
+			"no vision slot")
+		require.False(t, newTestUIWithConfig(t, newCfg(true, "view")).currentModelSupportsImages(),
+			"describe_image disabled")
+		require.True(t, newTestUIWithConfig(t, newCfg(true, "describe_image")).currentModelSupportsImages())
+	})
 }
 
 func TestCurrentModelSupportsAudio(t *testing.T) {
