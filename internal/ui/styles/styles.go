@@ -213,6 +213,10 @@ type Styles struct {
 		PromptSysadminIconBlurred lipgloss.Style
 		PromptSysadminDotsFocused lipgloss.Style
 		PromptSysadminDotsBlurred lipgloss.Style
+
+		// PasteToken highlights inline paste tokens such as
+		// "[PASTED TEXT #1 +42 LINES]" in the editor.
+		PasteToken lipgloss.Style
 	}
 
 	// Radio

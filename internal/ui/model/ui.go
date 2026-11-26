@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -355,6 +354,9 @@ type UI struct {
 
 	// Attachment list
 	attachments *attachments.Attachments
+
+	// pastes holds the content behind inline paste tokens in the editor.
+	pastes pasteStore
 
 	readyPlaceholder   string
 	workingPlaceholder string
@@ -1596,6 +1598,14 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cmd := m.handlePasteMsg(msg); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	case pastedTextMsg:
+		if cmd := m.handlePastedText(msg); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	case pastedImageMsg:
+		if cmd := m.handlePastedImage(msg); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	case openEditorMsg:
 		prevHeight := m.textarea.Height()
 		m.textarea.SetValue(msg.Text)
@@ -1768,8 +1778,7 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// at this point this can only handle [message.Attachment] message, and we
 	// should return all cmds anyway.
 	if _, isAttachment := msg.(message.Attachment); isAttachment && m.attachmentsLimitReached() {
-		max := m.currentModelMaxAttachments()
-		cmds = append(cmds, util.ReportWarn(fmt.Sprintf("Maximum attachment reached for this session (%d)", max)))
+		cmds = append(cmds, m.attachmentsLimitWarning())
 	} else if m.changeAttachments(func() bool { return m.attachments.Update(msg) }) {
 		m.invalidateFrames()
 	}
@@ -2779,7 +2788,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 
 	case dialog.ActionFilePickerSelected:
 		cmds = append(cmds, tea.Sequence(
-			msg.Cmd(),
+			asPastedImage(msg.Cmd()),
 			func() tea.Msg {
 				m.dialog.CloseDialog(dialog.FilePickerID)
 				return nil
@@ -3478,6 +3487,10 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 				cmds = append(cmds, m.pasteImageFromClipboard)
 			case key.Matches(msg, m.keyMap.Editor.PasteText):
 				cmds = append(cmds, m.pasteTextFromClipboard)
+			case key.Matches(msg, m.keyMap.Editor.ExpandPaste):
+				if cmd := m.expandPasteToken(); cmd != nil {
+					cmds = append(cmds, cmd)
+				}
 
 			case key.Matches(msg, m.keyMap.Editor.SendMessage):
 				if m.modeSwitching {
@@ -3507,6 +3520,8 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 				}
 
 				if m.bangMode && value != "" {
+					value = m.pastes.expandForShell(value)
+					m.pastes.reset()
 					m.bangMode = false
 					m.setEditorPrompt(m.permModeCached())
 					m.randomizePlaceholders()
@@ -3514,7 +3529,8 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 					return tea.Batch(m.runShellCommand(value))
 				}
 
-				attachments := m.attachments.List()
+				attachments := slices.Concat(m.attachments.List(), m.pastes.attachments(value))
+				m.pastes.reset()
 				m.changeAttachments(func() bool { m.attachments.Reset(); return true })
 				if len(value) == 0 && !message.ContainsTextAttachment(attachments) {
 					// Enter on an empty editor while a ready plan is pending
@@ -3610,6 +3626,12 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 					m.bangMode = false
 					m.bangWasEmpty = false
 					m.setEditorPrompt(m.permModeCached())
+					break
+				}
+
+				// Backspace/delete next to a paste token removes it whole.
+				if cmd, ok := m.handlePasteTokenDelete(msg); ok {
+					cmds = append(cmds, cmd)
 					break
 				}
 
@@ -4130,6 +4152,9 @@ func (m *UI) ShortHelp() []key.Binding {
 				binds,
 				k.Editor.Newline,
 			)
+			if m.pastes.hasTextToken(m.textarea.Value()) {
+				binds = append(binds, k.Editor.ExpandPaste)
+			}
 		case uiFocusSidebar:
 			binds = append(
 				binds,
@@ -4160,6 +4185,9 @@ func (m *UI) ShortHelp() []key.Binding {
 			k.Models,
 			k.Editor.Newline,
 		)
+		if m.focus == uiFocusEditor && m.pastes.hasTextToken(m.textarea.Value()) {
+			binds = append(binds, k.Editor.ExpandPaste)
+		}
 	}
 
 	binds = append(
@@ -4254,6 +4282,7 @@ func (m *UI) FullHelp() [][]key.Binding {
 				k.Editor.MentionFile,
 				k.Editor.OpenEditor,
 				k.Editor.PasteText,
+				k.Editor.ExpandPaste,
 				k.Editor.SelectAll,
 				k.Editor.CopySelection,
 				k.Editor.CutSelection,
@@ -4330,6 +4359,7 @@ func (m *UI) FullHelp() [][]key.Binding {
 				k.Editor.MentionFile,
 				k.Editor.OpenEditor,
 				k.Editor.PasteText,
+				k.Editor.ExpandPaste,
 				k.Editor.SelectAll,
 				k.Editor.CopySelection,
 				k.Editor.CutSelection,
@@ -4423,7 +4453,7 @@ func (m *UI) currentModelMaxAttachments() int {
 // limit is already exhausted by the pending attachments.
 func (m *UI) attachmentsLimitReached() bool {
 	max := m.currentModelMaxAttachments()
-	return max > 0 && len(m.attachments.List()) >= max
+	return max > 0 && m.pendingAttachmentCount() >= max
 }
 
 // toggleCompactMode toggles compact mode between uiChat and uiChatCompact states.
@@ -5428,7 +5458,7 @@ func (m *UI) renderEditorView(width int) string {
 	}
 	return strings.Join([]string{
 		attachmentsView,
-		m.textarea.View(),
+		m.pastes.highlightPasteTokens(m.textarea.View(), m.com.Styles.Editor.PasteToken),
 		"", // margin at bottom of editor
 	}, "\n")
 }
@@ -6455,21 +6485,7 @@ func (m *UI) handlePasteMsg(msg tea.PasteMsg) tea.Cmd {
 	}
 
 	if hasPasteExceededThreshold(msg) {
-		return func() tea.Msg {
-			content := []byte(msg.Content)
-			if int64(len(content)) > common.MaxAttachmentSize {
-				return util.ReportWarn("Paste is too big (>5mb)")
-			}
-			name := fmt.Sprintf("paste_%d.txt", m.pasteIdx())
-			mimeBufferSize := min(512, len(content))
-			mimeType := http.DetectContentType(content[:mimeBufferSize])
-			return message.Attachment{
-				FileName: name,
-				FilePath: name,
-				MimeType: mimeType,
-				Content:  content,
-			}
-		}
+		return pastedText(msg.Content)
 	}
 
 	// Attempt to parse pasted content as file paths. If possible to parse,
@@ -6505,7 +6521,7 @@ func (m *UI) handlePasteMsg(msg tea.PasteMsg) tea.Cmd {
 
 	var cmds []tea.Cmd
 	for _, path := range paths {
-		cmds = append(cmds, m.handleFilePathPaste(path))
+		cmds = append(cmds, asPastedImage(m.handleFilePathPaste(path)))
 	}
 	return tea.Batch(cmds...)
 }
@@ -6584,14 +6600,13 @@ func (m *UI) pasteImageFromClipboard() tea.Msg {
 			Msg:  "File too large, max 5MB",
 		}
 	}
-	name := fmt.Sprintf("paste_%d.png", m.pasteIdx())
 	if err == nil {
-		return message.Attachment{
-			FilePath: name,
-			FileName: name,
+		return pastedImageMsg{attachment: message.Attachment{
+			FilePath: "paste.png",
+			FileName: "paste.png",
 			MimeType: mimeOf(imageData),
 			Content:  imageData,
-		}
+		}}
 	}
 
 	textData, textErr := clipboard.Read(clipboard.FormatText)
@@ -6631,29 +6646,12 @@ func (m *UI) pasteImageFromClipboard() tea.Msg {
 		}
 	}
 
-	return message.Attachment{
+	return pastedImageMsg{attachment: message.Attachment{
 		FilePath: path,
 		FileName: filepath.Base(path),
 		MimeType: mimeOf(content),
 		Content:  content,
-	}
-}
-
-var pasteRE = regexp.MustCompile(`paste_(\d+).txt`)
-
-func (m *UI) pasteIdx() int {
-	result := 0
-	for _, at := range m.attachments.List() {
-		found := pasteRE.FindStringSubmatch(at.FileName)
-		if len(found) == 0 {
-			continue
-		}
-		idx, err := strconv.Atoi(found[1])
-		if err == nil {
-			result = max(result, idx)
-		}
-	}
-	return result + 1
+	}}
 }
 
 // drawSessionDetails draws the session details in compact mode.

@@ -928,6 +928,7 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Editor.PromptNormalIconBlurred = s.Editor.PromptNormalIconFocused.Foreground(o.fgMoreSubtle).Bold(false)
 	s.Editor.PromptNormalFocused = lipgloss.NewStyle().Foreground(o.successMostSubtle).SetString("::: ")
 	s.Editor.PromptNormalBlurred = s.Editor.PromptNormalFocused.Foreground(o.fgMoreSubtle)
+	s.Editor.PasteToken = lipgloss.NewStyle().Foreground(o.accent).Background(o.bgLessVisible)
 	// The bullet is 1 cell everywhere (unlike ⏸, whose rendered width is
 	// terminal-dependent), so the badge fills the 4-cell prompt column
 	// exactly and stays flush with the ":::" continuation dots.

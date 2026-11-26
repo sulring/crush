@@ -35,6 +35,10 @@ type KeyMap struct {
 		// PasteText pastes clipboard text into the textarea, as an
 		// alternative to bracketed paste.
 		PasteText key.Binding
+
+		// ExpandPaste expands the pasted text token at the cursor into the
+		// pasted text itself.
+		ExpandPaste key.Binding
 	}
 
 	Chat struct {
@@ -154,6 +158,10 @@ func DefaultKeyMap() KeyMap {
 	km.Editor.PasteText = key.NewBinding(
 		key.WithKeys("ctrl+shift+v"),
 		key.WithHelp("ctrl+shift+v", "paste text"),
+	)
+	km.Editor.ExpandPaste = key.NewBinding(
+		key.WithKeys("ctrl+x"),
+		key.WithHelp("ctrl+x", "expand paste"),
 	)
 	km.Editor.MentionFile = key.NewBinding(
 		key.WithKeys("@"),
