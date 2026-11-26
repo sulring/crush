@@ -609,6 +609,36 @@ type IndexOptions struct {
 	MaxFileSize int64                  `json:"max_file_size,omitempty" jsonschema:"description=Skip files larger than this many bytes.,default=1048576"`
 	Exclude     []string               `json:"exclude,omitempty" jsonschema:"description=Extra paths to leave out\\, as globs relative to the working directory. .gitignore and .crushignore are honored already.,example=**/generated/**"`
 	Embedding   *IndexEmbeddingOptions `json:"embedding,omitempty" jsonschema:"description=Embedding model for semantic search. Without one the index is keyword-only."`
+	Xref        *IndexXrefOptions      `json:"xref,omitempty" jsonschema:"description=Cross-references between services (HTTP endpoints and calls\\, message publishers and listeners) behind the xref tool."`
+}
+
+// IndexXrefOptions configures cross-reference extraction.
+type IndexXrefOptions struct {
+	Enabled            *bool           `json:"enabled,omitempty" jsonschema:"description=Extract cross-references and give the agent the xref tool.,default=true"`
+	DisabledExtractors []string        `json:"disabled_extractors,omitempty" jsonschema:"description=Built-in extractors to turn off.,enum=spring,enum=jaxrs,enum=amqp,enum=kafka,enum=stream,enum=angular,enum=express,enum=nest,enum=fastapi,enum=go,enum=props"`
+	Rules              []IndexXrefRule `json:"rules,omitempty" jsonschema:"description=Custom extractors for in-house conventions: a regular expression whose named groups give the values of a fact."`
+}
+
+// IndexXrefRule is a custom cross-reference extractor.
+type IndexXrefRule struct {
+	Name    string `json:"name,omitempty" jsonschema:"description=Name shown in results."`
+	Kind    string `json:"kind" jsonschema:"description=What connects: http\\, amqp\\, or any name of your own; facts of one kind are matched with each other.,example=command"`
+	Role    string `json:"role" jsonschema:"description=Which end this is.,enum=provider,enum=consumer,enum=server,enum=client,enum=publish,enum=consume,enum=bind"`
+	Files   string `json:"files,omitempty" jsonschema:"description=Glob of the files to search\\, relative to the working directory.,example=**/*.groovy"`
+	Pattern string `json:"pattern" jsonschema:"description=RE2 regular expression with named groups: key; or method and path for kind http; or exchange\\, key and queue for kind amqp.,example=@PlayoutCommand\\('(?P<key>[^']+)'"`
+	Match   string `json:"match,omitempty" jsonschema:"description=How keys of providers and consumers are compared.,enum=exact,enum=path,enum=topic,default=exact"`
+}
+
+// IndexXrefEnabled reports whether cross-references are on. They are on
+// by default, with the index.
+func (o *Options) IndexXrefEnabled() bool {
+	if !o.IndexEnabled() {
+		return false
+	}
+	if o == nil || o.Index == nil || o.Index.Xref == nil || o.Index.Xref.Enabled == nil {
+		return true
+	}
+	return *o.Index.Xref.Enabled
 }
 
 // IndexEmbeddingOptions selects the embedding model of the search index.
@@ -1366,6 +1396,7 @@ func allToolNames() []string {
 		"read_mcp_resource",
 		"memory",
 		"codebase_search",
+		"xref",
 	}
 }
 
@@ -1378,7 +1409,7 @@ func resolveAllowedTools(allTools []string, disabledTools []string) []string {
 }
 
 func resolveReadOnlyTools(tools []string) []string {
-	readOnlyTools := []string{"codebase_search", "describe_image", "glob", "grep", "ls", "lsp_call_hierarchy", "lsp_definition", "lsp_symbols", "sourcegraph", "view"}
+	readOnlyTools := []string{"codebase_search", "describe_image", "glob", "grep", "ls", "lsp_call_hierarchy", "lsp_definition", "lsp_symbols", "sourcegraph", "view", "xref"}
 	// filter to only include tools that are in allowedtools (include mode)
 	return filterSlice(tools, readOnlyTools, true)
 }
@@ -1406,6 +1437,7 @@ func resolvePlanTools(tools []string) []string {
 		"question",
 		"sourcegraph",
 		"view",
+		"xref",
 	}
 	return filterSlice(tools, planTools, true)
 }

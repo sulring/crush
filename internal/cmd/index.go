@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/crush/internal/agent/tools"
 	"github.com/charmbracelet/crush/internal/index"
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
@@ -115,6 +118,9 @@ crush index search --path client "refresh the auth token"`,
 			if h.Symbol != "" {
 				fmt.Fprintf(out, "    %s\n", h.Symbol)
 			}
+			for _, r := range h.Refs {
+				fmt.Fprintf(out, "    ↔ %s\n", r)
+			}
 		}
 		if res.SemanticErr != "" {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Semantic search unavailable: %s\n", res.SemanticErr)
@@ -123,12 +129,69 @@ crush index search --path client "refresh the auth token"`,
 	},
 }
 
+var indexXrefCmd = &cobra.Command{
+	Use:   "xref [query]",
+	Short: "Show connections between services: endpoints and callers, publishers and listeners",
+	Example: `crush index xref "GET /api/schedules/{id}"
+crush index xref ScheduleUpdated
+crush index xref --list --kind amqp
+crush index xref --check            # exits 1 when problems are found`,
+	Args: cobra.ArbitraryArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		kind, _ := cmd.Flags().GetString("kind")
+		list, _ := cmd.Flags().GetBool("list")
+		check, _ := cmd.Flags().GetBool("check")
+		unused, _ := cmd.Flags().GetBool("include-unused")
+		asJSON, _ := cmd.Flags().GetBool("json")
+		q := strings.Join(args, " ")
+		if q == "" && !list && !check {
+			return errors.New("give a query, --list or --check")
+		}
+		svc, err := openIndex(cmd)
+		if err != nil {
+			return err
+		}
+		defer svc.Close()
+		res, err := svc.Xref(cmd.Context(), index.XrefQuery{Text: q, Kind: kind, Check: check, Unused: unused, All: list})
+		if err != nil {
+			return err
+		}
+		out := cmd.OutOrStdout()
+		if asJSON {
+			enc := json.NewEncoder(out)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(res.Flows); err != nil {
+				return err
+			}
+		} else {
+			fmt.Fprintln(out, tools.FormatXref(res, 0))
+		}
+		if check && len(res.Flows) > 0 {
+			return errXrefIssues
+		}
+		return nil
+	},
+}
+
+// errXrefIssues makes `crush index xref --check` exit non-zero for CI
+// without printing an error on top of the report.
+var errXrefIssues = silentError{errors.New("problems found")}
+
+// silentError fails a command without printing anything more: the
+// command already said what went wrong.
+type silentError struct{ error }
+
 func init() {
+	indexXrefCmd.Flags().String("kind", "", "Only this kind: http, amqp, kafka, stream or a custom kind")
+	indexXrefCmd.Flags().Bool("list", false, "List every connection")
+	indexXrefCmd.Flags().Bool("check", false, "List problems: unmatched calls and messages, payload drift")
+	indexXrefCmd.Flags().Bool("include-unused", false, "With --check, also list endpoints and queues nothing in the project uses")
+	indexXrefCmd.Flags().Bool("json", false, "Print flows as JSON")
 	indexRebuildCmd.Flags().Bool("vectors", false, "Recompute only the embeddings")
 	indexSearchCmd.Flags().String("path", "", "Directory or glob to search within")
 	indexSearchCmd.Flags().Int("limit", 10, "Maximum number of results")
 	indexSearchCmd.Flags().Bool("json", false, "Print results as JSON")
-	indexCmd.AddCommand(indexStatusCmd, indexSyncCmd, indexRebuildCmd, indexSearchCmd)
+	indexCmd.AddCommand(indexStatusCmd, indexSyncCmd, indexRebuildCmd, indexSearchCmd, indexXrefCmd)
 }
 
 func openIndex(cmd *cobra.Command) (*index.Service, error) {
@@ -186,6 +249,13 @@ func printIndexStatus(cmd *cobra.Command, st index.Status) {
 	}
 	if st.TooMany {
 		fmt.Fprintf(out, "Warning:    more than %d files; indexing stopped (options.index.max_files)\n", st.MaxFiles)
+	}
+	if len(st.Facts) > 0 {
+		var parts []string
+		for _, k := range slices.Sorted(maps.Keys(st.Facts)) {
+			parts = append(parts, fmt.Sprintf("%s %d", k, st.Facts[k]))
+		}
+		fmt.Fprintf(out, "Xref facts: %s\n", strings.Join(parts, ", "))
 	}
 	if st.EmbedErr != "" {
 		fmt.Fprintf(out, "Last error: %s\n", st.EmbedErr)

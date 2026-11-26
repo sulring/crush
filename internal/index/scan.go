@@ -117,6 +117,7 @@ func (s *Service) scan(ctx context.Context) error {
 	s.scanning.Store(true)
 	defer s.scanning.Store(false)
 	s.needRescan.Store(false)
+	s.resetModules()
 
 	known, err := s.store.files(ctx)
 	if err != nil {
@@ -230,7 +231,9 @@ func (s *Service) indexFile(ctx context.Context, abs, rel string, info fs.FileIn
 		return s.store.touchFile(ctx, row)
 	}
 
+	row.Module = s.moduleOf(rel)
 	chunks := chunk.Split(rel, data)
+	refs := s.extractRefs(rel, data, chunks)
 	rows := make([]chunkRow, len(chunks))
 	for i, c := range chunks {
 		et := chunk.EmbeddingText(rel, c)
@@ -244,7 +247,7 @@ func (s *Service) indexFile(ctx context.Context, abs, rel string, info fs.FileIn
 			Body:        c.Text + "\n" + expandIdentifiers(c.Symbol+"\n"+c.Text),
 		}
 	}
-	return s.store.replaceFile(ctx, row, rows)
+	return s.store.replaceFile(ctx, row, rows, refs)
 }
 
 // applyChanges re-indexes changed paths, absolute or relative to the

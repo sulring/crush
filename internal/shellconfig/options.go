@@ -2,6 +2,7 @@ package shellconfig
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -48,6 +49,7 @@ import (
 //	option index embedding-provider onprem
 //	option index embedding-model qwen3-embedding-8b
 //	option index embedding-dimensions 1024
+//	option index xref-rule '{"kind":"command","role":"consumer","pattern":"@Cmd\\(\"(?P<key>[^\"]+)"}'
 //
 // Boolean shortcuts: for boolean fields, omitting the value sets it to true.
 func handleOption(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -411,7 +413,7 @@ func optionMemory(options map[string]any, args []string, stderr io.Writer) error
 // to options.index.embedding.
 func optionIndex(options map[string]any, args []string, stderr io.Writer) error {
 	const usageText = "usage: option index <enabled|max-files|max-file-size|exclude|embedding-provider|embedding-model|" +
-		"embedding-dimensions|embedding-query-prefix|embedding-batch-size|embedding-concurrency> <value>"
+		"embedding-dimensions|embedding-query-prefix|embedding-batch-size|embedding-concurrency|xref|xref-disable|xref-rule> <value>"
 	if len(args) != 4 {
 		return usage(stderr, usageText)
 	}
@@ -444,6 +446,23 @@ func optionIndex(options map[string]any, args []string, stderr io.Writer) error 
 		target[jsonKey] = appendArr(target, jsonKey, value)
 	case "embedding-provider", "embedding-model", "embedding-query-prefix":
 		target[jsonKey] = value
+	case "xref":
+		parsed, err := parseBool(value)
+		if err != nil {
+			return usage(stderr, fmt.Sprintf("option index xref expects true/false, got %q", value))
+		}
+		childMap(idx, "xref")["enabled"] = parsed
+	case "xref-disable":
+		x := childMap(idx, "xref")
+		x["disabled_extractors"] = appendArr(x, "disabled_extractors", value)
+	case "xref-rule":
+		var rule map[string]any
+		if err := json.Unmarshal([]byte(value), &rule); err != nil {
+			return usage(stderr, fmt.Sprintf("option index xref-rule expects a JSON object: %v", err))
+		}
+		x := childMap(idx, "xref")
+		rules, _ := x["rules"].([]any)
+		x["rules"] = append(rules, rule)
 	default:
 		return usage(stderr, fmt.Sprintf("option index: unknown key %q", key))
 	}

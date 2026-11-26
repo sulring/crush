@@ -2018,6 +2018,8 @@ func prettifyToolName(name string) string {
 		return "Memory"
 	case tools.CodebaseSearchToolName:
 		return "Codebase Search"
+	case tools.XrefToolName:
+		return "Cross References"
 	case tools.ViewToolName:
 		return "View"
 	case tools.WriteToolName:

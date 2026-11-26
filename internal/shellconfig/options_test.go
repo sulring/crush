@@ -277,6 +277,23 @@ option index embedding-dimensions 1024
 	require.Equal(t, "qwen3-embedding-8b", emb["model"])
 	require.EqualValues(t, 1024, emb["dimensions"])
 
+	jsonBytes, err = LoadShellConfig(t.Context(), path, []byte(`
+option index xref false
+option index xref-disable express
+option index xref-rule '{"kind":"command","role":"consumer","pattern":"@Cmd\\(\"(?P<key>[^\"]+)"}'
+`))
+	require.NoError(t, err)
+	result = nil
+	require.NoError(t, json.Unmarshal(jsonBytes, &result))
+	x := result["options"].(map[string]any)["index"].(map[string]any)["xref"].(map[string]any)
+	require.Equal(t, false, x["enabled"])
+	require.Equal(t, []any{"express"}, x["disabled_extractors"])
+	rule := x["rules"].([]any)[0].(map[string]any)
+	require.Equal(t, "command", rule["kind"])
+	require.Equal(t, `@Cmd\("(?P<key>[^"]+)`, rule["pattern"])
+
+	_, err = LoadShellConfig(t.Context(), path, []byte(`option index xref-rule 'not json'`))
+	require.Error(t, err)
 	_, err = LoadShellConfig(t.Context(), path, []byte(`option index max-files lots`))
 	require.Error(t, err)
 	_, err = LoadShellConfig(t.Context(), path, []byte(`option index bogus 1`))

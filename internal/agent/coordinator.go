@@ -1129,6 +1129,8 @@ func (c *coordinator) effectiveToolNames(agentCfg config.Agent, isSubAgent bool)
 			return isSubAgent || !c.cfg.Config().Options.MemoryEnabled()
 		case tools.CodebaseSearchToolName:
 			return c.index == nil
+		case tools.XrefToolName:
+			return c.index == nil || !c.cfg.Config().Options.IndexXrefEnabled()
 		}
 		return false
 	})
@@ -1214,6 +1216,9 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 
 	if slices.Contains(allowed, tools.CodebaseSearchToolName) && c.index != nil {
 		allTools = append(allTools, tools.NewCodebaseSearchTool(c.index))
+	}
+	if slices.Contains(allowed, tools.XrefToolName) && c.index != nil {
+		allTools = append(allTools, tools.NewXrefTool(c.index))
 	}
 
 	if slices.Contains(allowed, tools.MemoryToolName) {

@@ -23,6 +23,7 @@ import (
 
 	"github.com/charmbracelet/crush/internal/fsext"
 	"github.com/charmbracelet/crush/internal/index/chunk"
+	"github.com/charmbracelet/crush/internal/index/xref"
 	"github.com/charmbracelet/crush/internal/lock"
 )
 
@@ -61,6 +62,12 @@ type Options struct {
 
 	// Watch turns on the file watcher, for long-running processes.
 	Watch bool
+
+	// NoXref turns off cross-reference extraction.
+	NoXref bool
+	// Xref configures cross-reference extraction: disabled extractors
+	// and custom rules.
+	Xref xref.Options
 }
 
 func (o *Options) normalize() {
@@ -109,6 +116,13 @@ type Service struct {
 	errMu     sync.Mutex
 	embedErr  string
 	skipEmbed map[string]bool
+
+	modMu   sync.Mutex
+	modules map[string]string
+
+	graphMu  sync.Mutex
+	graph    *xref.Graph
+	graphGen int64
 }
 
 // Open opens or creates the index for opts.Root. It does not scan; call
@@ -140,6 +154,7 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 		walker:    fsext.NewFastGlobWalker(root),
 		wake:      make(chan struct{}, 1),
 		skipEmbed: map[string]bool{},
+		modules:   map[string]string{},
 	}
 	s.vecs.Store(newVectorSet())
 	s.changes = newChangeQueue(s.applyChanges)
@@ -193,6 +208,18 @@ func (s *Service) claimWriter(ctx context.Context) error {
 			return err
 		}
 		if err := s.store.setMeta(ctx, metaChunker, strconv.Itoa(chunk.Version)); err != nil {
+			return err
+		}
+	}
+	if v, _ := s.store.meta(ctx, metaXref); v != s.xrefVersion() {
+		// Re-extract every file on the next scan.
+		s.store.writeMu.Lock()
+		_, err := s.store.db.ExecContext(ctx, "UPDATE files SET hash = '', size = -1")
+		s.store.writeMu.Unlock()
+		if err != nil {
+			return err
+		}
+		if err := s.store.setMeta(ctx, metaXref, s.xrefVersion()); err != nil {
 			return err
 		}
 	}
@@ -384,6 +411,8 @@ type Status struct {
 	TooMany   bool
 	MaxFiles  int
 	VectorsIn int
+	// Facts counts cross-reference facts by kind.
+	Facts map[string]int
 }
 
 // Status reports the index's size and progress.
@@ -412,6 +441,11 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	s.errMu.Lock()
 	st.EmbedErr = s.embedErr
 	s.errMu.Unlock()
+	if !s.opts.NoXref {
+		if g, err := s.graphFor(ctx); err == nil {
+			st.Facts = g.Facts
+		}
+	}
 	return st, nil
 }
 

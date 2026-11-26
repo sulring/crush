@@ -348,10 +348,111 @@
         "embedding": {
           "$ref": "#/$defs/IndexEmbeddingOptions",
           "description": "Embedding model for semantic search. Without one the index is keyword-only."
+        },
+        "xref": {
+          "$ref": "#/$defs/IndexXrefOptions",
+          "description": "Cross-references between services (HTTP endpoints and calls, message publishers and listeners) behind the xref tool."
         }
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "IndexXrefOptions": {
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Extract cross-references and give the agent the xref tool.",
+          "default": true
+        },
+        "disabled_extractors": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "spring",
+              "jaxrs",
+              "amqp",
+              "kafka",
+              "stream",
+              "angular",
+              "express",
+              "nest",
+              "fastapi",
+              "go",
+              "props"
+            ]
+          },
+          "type": "array",
+          "description": "Built-in extractors to turn off."
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/IndexXrefRule"
+          },
+          "type": "array",
+          "description": "Custom extractors for in-house conventions: a regular expression whose named groups give the values of a fact."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "IndexXrefRule": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name shown in results."
+        },
+        "kind": {
+          "type": "string",
+          "description": "What connects: http, amqp, or any name of your own; facts of one kind are matched with each other.",
+          "examples": [
+            "command"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "provider",
+            "consumer",
+            "server",
+            "client",
+            "publish",
+            "consume",
+            "bind"
+          ],
+          "description": "Which end this is."
+        },
+        "files": {
+          "type": "string",
+          "description": "Glob of the files to search, relative to the working directory.",
+          "examples": [
+            "**/*.groovy"
+          ]
+        },
+        "pattern": {
+          "type": "string",
+          "description": "RE2 regular expression with named groups: key; or method and path for kind http; or exchange, key and queue for kind amqp.",
+          "examples": [
+            "@PlayoutCommand\\('(?P\u003ckey\u003e[^']+)'"
+          ]
+        },
+        "match": {
+          "type": "string",
+          "enum": [
+            "exact",
+            "path",
+            "topic"
+          ],
+          "description": "How keys of providers and consumers are compared.",
+          "default": "exact"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "kind",
+        "role",
+        "pattern"
+      ]
     },
     "LSPConfig": {
       "properties": {

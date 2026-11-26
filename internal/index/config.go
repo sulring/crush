@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/crush/internal/config"
+	"github.com/charmbracelet/crush/internal/index/xref"
 )
 
 // DefaultQueryPrefix is the instruction put before search queries. Qwen3
@@ -51,6 +53,18 @@ func OptionsFromConfig(store *config.ConfigStore) (Options, error) {
 	opts.MaxFiles = io.MaxFiles
 	opts.MaxFileSize = io.MaxFileSize
 	opts.Exclude = io.Exclude
+	opts.NoXref = !cfg.Options.IndexXrefEnabled()
+	if x := io.Xref; x != nil && !opts.NoXref {
+		opts.Xref.Disabled = x.DisabledExtractors
+		for _, r := range x.Rules {
+			rule := xref.Rule{Name: r.Name, Kind: r.Kind, Role: r.Role, Files: r.Files, Pattern: r.Pattern, Match: r.Match}
+			if err := rule.Compile(); err != nil {
+				slog.Warn("Skipping invalid index rule", "error", err)
+				continue
+			}
+			opts.Xref.Rules = append(opts.Xref.Rules, rule)
+		}
+	}
 
 	e := io.Embedding
 	if e == nil || e.Provider == "" {

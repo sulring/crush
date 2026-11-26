@@ -26,6 +26,9 @@ func (app *App) startIndex(ctx context.Context) {
 		opts.Embedder = nil
 	}
 	opts.Watch = true
+	if slices.Contains(cfg.Options.DisabledTools, tools.XrefToolName) {
+		opts.NoXref = true
+	}
 	svc, err := index.Open(ctx, opts)
 	if errors.Is(err, index.ErrUnsafeRoot) {
 		slog.Debug("Not indexing this directory", "dir", opts.Root, "reason", err)

@@ -318,7 +318,8 @@ func Execute() {
 		rootCmd,
 		fang.WithVersion(version.Version),
 		fang.WithErrorHandler(func(w io.Writer, styles fang.Styles, err error) {
-			if ctx.Err() == nil {
+			var silent silentError
+			if ctx.Err() == nil && !errors.As(err, &silent) {
 				fang.DefaultErrorHandler(w, styles, err)
 			}
 		}),

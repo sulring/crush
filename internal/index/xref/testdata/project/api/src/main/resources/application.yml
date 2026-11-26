@@ -1,0 +1,7 @@
+server:
+  servlet:
+    context-path: /api
+playout:
+  exchange: playout.events
+  routing:
+    schedule: schedule.updated

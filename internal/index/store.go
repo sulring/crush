@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -11,11 +12,12 @@ import (
 	"time"
 
 	"github.com/charmbracelet/crush/internal/db"
+	"github.com/charmbracelet/crush/internal/index/xref"
 )
 
 // schemaVersion identifies the database layout. A mismatch drops and
 // rebuilds the index, which is only a cache.
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -30,6 +32,7 @@ CREATE TABLE IF NOT EXISTS files (
 	mtime_ns   INTEGER NOT NULL,
 	hash       TEXT NOT NULL,
 	priority   INTEGER NOT NULL DEFAULT 0,
+	module     TEXT NOT NULL DEFAULT '',
 	indexed_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chunks (
@@ -45,6 +48,18 @@ CREATE TABLE IF NOT EXISTS chunks (
 CREATE INDEX IF NOT EXISTS chunks_file ON chunks(file_id);
 CREATE INDEX IF NOT EXISTS chunks_hash ON chunks(content_hash);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(path, symbol, body, tokenize = 'unicode61');
+CREATE TABLE IF NOT EXISTS xref_facts (
+	id      INTEGER PRIMARY KEY,
+	file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+	data    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS xref_facts_file ON xref_facts(file_id);
+CREATE TABLE IF NOT EXISTS xref_defs (
+	id      INTEGER PRIMARY KEY,
+	file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+	data    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS xref_defs_file ON xref_defs(file_id);
 CREATE TABLE IF NOT EXISTS vectors (
 	content_hash TEXT PRIMARY KEY,
 	vec          BLOB NOT NULL,
@@ -58,6 +73,7 @@ const (
 	metaChunker   = "chunker_version"
 	metaEmbedding = "embedding"
 	metaGen       = "generation"
+	metaXref      = "xref_version"
 )
 
 type store struct {
@@ -90,7 +106,7 @@ func (s *store) init(ctx context.Context) error {
 		return nil
 	}
 	if v != "" {
-		for _, t := range []string{"chunks_fts", "chunks", "files", "vectors", "meta"} {
+		for _, t := range []string{"chunks_fts", "chunks", "xref_facts", "xref_defs", "files", "vectors", "meta"} {
 			if _, err := s.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+t); err != nil {
 				return fmt.Errorf("drop outdated index: %w", err)
 			}
@@ -140,6 +156,7 @@ type fileRow struct {
 	MtimeNS  int64
 	Hash     string
 	Priority int
+	Module   string
 }
 
 type chunkRow struct {
@@ -210,15 +227,16 @@ func (s *store) touchFile(ctx context.Context, f fileRow) error {
 }
 
 // replaceFile stores a file's new chunks in place of its old ones.
-func (s *store) replaceFile(ctx context.Context, f fileRow, chunks []chunkRow) error {
+func (s *store) replaceFile(ctx context.Context, f fileRow, chunks []chunkRow, refs xref.Result) error {
 	now := time.Now().Unix()
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var id int64
-		err := tx.QueryRowContext(ctx, `INSERT INTO files(path, size, mtime_ns, hash, priority, indexed_at)
-			VALUES(?, ?, ?, ?, ?, ?)
+		err := tx.QueryRowContext(ctx, `INSERT INTO files(path, size, mtime_ns, hash, priority, module, indexed_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns,
-				hash = excluded.hash, priority = MAX(files.priority, excluded.priority), indexed_at = excluded.indexed_at
-			RETURNING id`, f.Path, f.Size, f.MtimeNS, f.Hash, f.Priority, now).Scan(&id)
+				hash = excluded.hash, priority = MAX(files.priority, excluded.priority),
+				module = excluded.module, indexed_at = excluded.indexed_at
+			RETURNING id`, f.Path, f.Size, f.MtimeNS, f.Hash, f.Priority, f.Module, now).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("store file: %w", err)
 		}
@@ -246,11 +264,110 @@ func (s *store) replaceFile(ctx context.Context, f fileRow, chunks []chunkRow) e
 				return fmt.Errorf("store chunk text: %w", err)
 			}
 		}
+		if err := storeRefs(ctx, tx, id, refs); err != nil {
+			return err
+		}
 		// A vector released earlier is in use again.
 		_, err = tx.ExecContext(ctx, `UPDATE vectors SET released_at = 0 WHERE released_at != 0
 			AND content_hash IN (SELECT content_hash FROM chunks WHERE file_id = ?)`, id)
 		return err
 	})
+}
+
+// storeRefs replaces a file's cross-reference facts and definitions.
+func storeRefs(ctx context.Context, tx *sql.Tx, fileID int64, refs xref.Result) error {
+	for _, t := range []string{"xref_facts", "xref_defs"} {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t+" WHERE file_id = ?", fileID); err != nil {
+			return err
+		}
+	}
+	for _, f := range refs.Facts {
+		b, err := json.Marshal(f)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO xref_facts(file_id, data) VALUES(?, ?)", fileID, b); err != nil {
+			return err
+		}
+	}
+	for _, d := range refs.Defs {
+		b, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO xref_defs(file_id, data) VALUES(?, ?)", fileID, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *store) scanXref(ctx context.Context, table string, fn func(id int64, path, module string, data []byte) error) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.path, f.module, x.data FROM `+table+` x
+		JOIN files f ON f.id = x.file_id ORDER BY x.id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var path, module string
+		var data []byte
+		if err := rows.Scan(&id, &path, &module, &data); err != nil {
+			return err
+		}
+		if err := fn(id, path, module, data); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// xrefFiles loads every file's cross-reference facts and definitions.
+func (s *store) xrefFiles(ctx context.Context) ([]xref.File, error) {
+	byID := map[int64]*xref.File{}
+	var order []int64
+	file := func(id int64, path, module string) *xref.File {
+		f, ok := byID[id]
+		if !ok {
+			f = &xref.File{Path: path, Module: module}
+			byID[id] = f
+			order = append(order, id)
+		}
+		return f
+	}
+	for _, q := range []struct {
+		table string
+		add   func(*xref.File, []byte) error
+	}{
+		{"xref_facts", func(f *xref.File, b []byte) error {
+			var x xref.Fact
+			if err := json.Unmarshal(b, &x); err != nil {
+				return err
+			}
+			f.Facts = append(f.Facts, x)
+			return nil
+		}},
+		{"xref_defs", func(f *xref.File, b []byte) error {
+			var x xref.Def
+			if err := json.Unmarshal(b, &x); err != nil {
+				return err
+			}
+			f.Defs = append(f.Defs, x)
+			return nil
+		}},
+	} {
+		if err := s.scanXref(ctx, q.table, func(id int64, path, module string, data []byte) error {
+			return q.add(file(id, path, module), data)
+		}); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]xref.File, 0, len(order))
+	for _, id := range order {
+		out = append(out, *byID[id])
+	}
+	return out, nil
 }
 
 // deleteChunks removes a file's chunks, marking the vectors they used as
@@ -266,6 +383,11 @@ func deleteChunks(ctx context.Context, tx *sql.Tx, fileID, now int64) error {
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM chunks WHERE file_id = ?", fileID); err != nil {
 		return fmt.Errorf("delete chunks: %w", err)
+	}
+	for _, t := range []string{"xref_facts", "xref_defs"} {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t+" WHERE file_id = ?", fileID); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -318,7 +440,7 @@ func (s *store) clearVectors(ctx context.Context) error {
 
 func (s *store) clearAll(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, t := range []string{"chunks_fts", "chunks", "files", "vectors"} {
+		for _, t := range []string{"chunks_fts", "chunks", "xref_facts", "xref_defs", "files", "vectors"} {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
 				return err
 			}

@@ -73,6 +73,21 @@ user can check progress and try queries with `crush index status` and
 `crush index search "<query>"`. Store an endpoint key with `crush secrets set
 onprem`, never in the config.
 
+The index also maps connections between services for the `xref` tool: HTTP
+endpoints and their callers, RabbitMQ/Kafka/Cloud Stream publishers and
+listeners, with constants, Spring properties and Angular environment files
+resolved. In-house conventions are added as rules, a regex with named groups
+(`key`, or `method`/`path` for kind `http`):
+
+```bash
+option index xref-rule '{"kind":"command","role":"consumer","files":"**/*.groovy","pattern":"@PlayoutCommand\\(\"(?P<key>[^\"]+)\""}'
+option index xref-disable express    # turn off a built-in extractor
+option index xref false              # turn cross references off
+```
+
+`crush index xref --check` reports unmatched calls and payload drift and exits
+1 when it finds any.
+
 ## crushrc at a glance
 
 A `crushrc` is a plain Bash script executed at load time with the same embedded

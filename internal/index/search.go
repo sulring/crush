@@ -3,6 +3,7 @@ package index
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"github.com/charmbracelet/crush/internal/index/xref"
 )
 
 // Query is a search request.
@@ -33,6 +35,9 @@ type Hit struct {
 	// Keyword and Semantic report which rankings found the chunk.
 	Keyword  bool
 	Semantic bool
+	// Refs summarizes the cross-service connections in the chunk: the
+	// endpoint it serves and how many call it, the queue it feeds.
+	Refs []string
 }
 
 // Result is the outcome of a search.
@@ -132,6 +137,7 @@ func (s *Service) search(ctx context.Context, q Query, refresh bool) (Result, er
 			Snippet:   snippet,
 			Keyword:   h.keyword,
 			Semantic:  h.semantic,
+			Refs:      refSummaries(s.flowsAt(ctx, h.Path, h.StartLine, h.EndLine)),
 		})
 	}
 	res.Status, _ = s.Status(ctx)
@@ -322,4 +328,42 @@ func readLines(path string, from, to int) (string, bool) {
 		b.WriteByte('\n')
 	}
 	return strings.TrimRight(b.String(), "\n"), true
+}
+
+// refSummaries describes flows in a line each: "GET /api/x (2 callers)",
+// "queue q (1 publisher, 2 consumers)".
+func refSummaries(flows []xref.Flow) []string {
+	var out []string
+	for _, f := range flows {
+		counts := map[string]int{}
+		for _, m := range f.Members {
+			counts[m.Role]++
+		}
+		var parts []string
+		add := func(role, one, many string) {
+			if n := counts[role]; n == 1 {
+				parts = append(parts, "1 "+one)
+			} else if n > 1 {
+				parts = append(parts, fmt.Sprintf("%d %s", n, many))
+			}
+		}
+		add(xref.RoleServer, "server", "servers")
+		add(xref.RoleClient, "caller", "callers")
+		add(xref.RolePublish, "publisher", "publishers")
+		add(xref.RoleConsume, "consumer", "consumers")
+		add(xref.RoleProvider, "provider", "providers")
+		add(xref.RoleConsumer, "consumer", "consumers")
+		line := f.Title
+		if len(parts) > 0 {
+			line += " (" + strings.Join(parts, ", ") + ")"
+		}
+		if len(f.Issues) > 0 {
+			line += " — " + f.Issues[0]
+		}
+		out = append(out, line)
+		if len(out) == 3 {
+			break
+		}
+	}
+	return out
 }

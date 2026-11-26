@@ -115,6 +115,95 @@ Crush does not index your home directory or `/` when started there.
 Disabling the `codebase_search` tool (`permissions deny codebase_search`) also
 turns the index off.
 
+## Cross references
+
+Besides searching, the index records how the services in the working
+directory connect, and gives the agent an `xref` tool over it. "Who calls
+this endpoint?", "who consumes this message?" and "what breaks if this DTO
+changes?" get both sides at once, across repositories and languages.
+
+It finds:
+
+| | Providers | Consumers |
+|---|---|---|
+| HTTP | Spring MVC/WebFlux, JAX-RS, Express, Nest, FastAPI, Flask, Go `net/http`, gin, echo, chi | Angular `HttpClient`, `fetch`, axios (incl. `axios.create({baseURL})`), Spring `RestTemplate`, `WebClient`, `RestClient`, Feign clients |
+| RabbitMQ (Spring AMQP) | `RabbitTemplate.convertAndSend`/`send`, bindings (`BindingBuilder`, `@QueueBinding`), queue and exchange `@Bean`s | `@RabbitListener` (queues, `queuesToDeclare`, bindings), `@RabbitHandler` |
+| Kafka | `KafkaTemplate.send` | `@KafkaListener` |
+| Spring Cloud Stream | `StreamBridge.send`, `Supplier`/`Function` beans | `Consumer`/`Function` beans |
+
+Values are resolved across files the way the frameworks do it:
+
+- constants (`Routes.BASE + "/schedules"`), fields and variables, preferring the
+  same class, then the same module;
+- Spring properties (`@Value("${playout.exchange}")`, `${key:default}`) from
+  `application*.yml`/`.properties` in the same module, without a profile
+  first; `server.servlet.context-path` prefixes the module's endpoints;
+- Angular `environment.ts` objects (`${environment.apiUrl}/items`), with a
+  scheme and host stripped so only the path is compared;
+- queue and exchange beans by method name, by parameter name, or as the
+  module's only bean of that type.
+
+A module is the nearest directory with a build file (`pom.xml`,
+`build.gradle`, `package.json`, `go.mod`, `pyproject.toml`, …), so several
+repositories under one working directory each resolve their own properties.
+
+Matching then links:
+
+- HTTP calls to endpoints by method and path, path variables matching any
+  segment. A call whose base URL is only known at runtime matches on the end
+  of the path and is marked *approximate*.
+- RabbitMQ publishers through the exchange and routing key, bindings (topic
+  `*`/`#`, direct, fanout, the default exchange) and queues to listeners.
+- Kafka topics and Stream destinations by name.
+
+When both ends name their payload, request or response type and each side
+has its own copy of the class (common across repositories), the fields are
+compared, and missing fields or incompatible types (a number on one side, a
+string on the other) are reported as *payload drift*.
+
+Nothing is executed: this is name and path matching, strong for the usual
+patterns and silent on values computed at runtime, which it marks rather
+than guesses.
+
+### Custom conventions
+
+Teach it in-house annotations or helpers with rules: a regular expression
+whose named groups give the values (`key`; `method` and `path` for kind
+`http`). Facts of one kind are matched with each other:
+
+```json
+{
+  "options": {
+    "index": {
+      "xref": {
+        "rules": [
+          { "name": "command handler", "kind": "command", "role": "consumer",
+            "files": "**/*.groovy", "pattern": "@PlayoutCommand\\('(?P<key>[^']+)'" },
+          { "name": "command send", "kind": "command", "role": "provider",
+            "pattern": "commandBus\\.send\\('(?P<key>[^']+)'" }
+        ]
+      }
+    }
+  }
+}
+```
+
+`match` can be `exact` (default), `path` (URL templates) or `topic` (AMQP
+wildcards). In a crushrc: `option index xref-rule '<the rule as JSON>'`.
+`option index xref-disable express` turns a built-in extractor off;
+`option index xref false` turns cross references off.
+
+### In CI
+
+```bash
+crush index sync && crush index xref --check
+```
+
+lists calls to endpoints that don't exist, publishers no queue receives, and
+payload drift, and exits 1 when it finds any. `--include-unused` adds
+endpoints and queues nothing in the working directory uses (often fine:
+external clients).
+
 ## Command line
 
 ```bash
@@ -122,6 +211,10 @@ crush index status                         # size, embedding progress, path
 crush index sync                           # update now and embed everything pending
 crush index search "how are slots validated" --path api
 crush index rebuild [--vectors]            # start over, or recompute only vectors
+crush index xref "GET /api/schedules/{id}" # both ends of a connection
+crush index xref ScheduleUpdated           # by payload, class, handler, queue, file:line
+crush index xref --list [--kind amqp]      # every connection
+crush index xref --check                   # problems; exit 1 if any
 ```
 
 `crush index search` runs the same search the agent does, which is handy for

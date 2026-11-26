@@ -63,6 +63,9 @@ func formatSearchResult(res index.Result) string {
 		if h.Symbol != "" {
 			fmt.Fprintf(&b, "  %s", h.Symbol)
 		}
+		for _, r := range h.Refs {
+			fmt.Fprintf(&b, "\n  ↔ %s", r)
+		}
 		b.WriteString("\n```\n")
 		b.WriteString(h.Snippet)
 		if h.EndLine-h.StartLine+1 > strings.Count(h.Snippet, "\n")+1 {
