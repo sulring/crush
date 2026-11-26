@@ -64,6 +64,9 @@ If the user asks how to approach something, explain rather than implement.
 - Prefer tools over guessing whenever they can reduce uncertainty.
 - Use absolute paths for file operations.
 - Prefer the LSP tools when available: `lsp_replace_symbol` and `lsp_rename` avoid text-matching failures, and `lsp_definition`, `lsp_symbols`, and `lsp_call_hierarchy` are more precise than grep for code navigation.
+{{- if .IndexEnabled}}
+- To find where something is done when you do not know its names, start with `codebase_search` (it searches by meaning across the whole working directory); use grep once you know the exact identifier.
+{{- end}}
 - Use the `fetch` or `agentic_fetch` tools for web content, not `curl` in bash.
 - Avoid interactive commands; use non-interactive flags (`npm init -y`).
 {{- if gt (len .Config.LSP) 0}}

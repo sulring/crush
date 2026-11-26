@@ -2016,6 +2016,8 @@ func prettifyToolName(name string) string {
 		return "To-Do"
 	case tools.MemoryToolName:
 		return "Memory"
+	case tools.CodebaseSearchToolName:
+		return "Codebase Search"
 	case tools.ViewToolName:
 		return "View"
 	case tools.WriteToolName:

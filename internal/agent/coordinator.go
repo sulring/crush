@@ -34,6 +34,7 @@ import (
 	"github.com/charmbracelet/crush/internal/filetracker"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/hooks"
+	"github.com/charmbracelet/crush/internal/index"
 	"github.com/charmbracelet/crush/internal/log"
 	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/message"
@@ -170,6 +171,7 @@ type coordinator struct {
 	mainAgentName string
 	agents        map[string]SessionAgent
 	hookRunner    *hooks.Runner
+	index         *index.Service
 
 	// models is shared by every agent; rebuildMu serializes rebuilds of it.
 	models    csync.Value[coordinatorModels]
@@ -261,7 +263,10 @@ type CoordinatorOptions struct {
 	ToolProgress pubsub.Publisher[tools.ToolProgress]
 	Skills       *skills.Manager
 	HookRunner   *hooks.Runner
-	Interactive  bool
+	// Index is the working directory's search index, or nil when it is
+	// off.
+	Index       *index.Service
+	Interactive bool
 	// ShellOwner tags the background shells the bash tool starts, so the
 	// owner can stop its own shells without touching anyone else's.
 	ShellOwner any
@@ -299,6 +304,7 @@ func NewCoordinator(ctx context.Context, opts CoordinatorOptions) (Coordinator, 
 		skillTracker:    skillTracker,
 		interactive:     opts.Interactive,
 		hookRunner:      opts.HookRunner,
+		index:           opts.Index,
 		shellOwner:      opts.ShellOwner,
 		dispatched:      csync.NewMap[string, *dispatchedAgent](),
 		backgroundAfter: subAgentBackgroundAfter,
@@ -316,7 +322,7 @@ func NewCoordinator(ctx context.Context, opts CoordinatorOptions) (Coordinator, 
 	}
 	c.promptTexts = promptTexts
 
-	coderPrompt, err := c.newPrompt("coder", append(c.skillOverrideOptions(), c.memoryPromptOption())...)
+	coderPrompt, err := c.newPrompt("coder", append(c.skillOverrideOptions(), c.memoryPromptOption(), prompt.WithIndex(c.index != nil))...)
 	if err != nil {
 		return nil, err
 	}
@@ -336,6 +342,7 @@ func NewCoordinator(ctx context.Context, opts CoordinatorOptions) (Coordinator, 
 		c.skillOverrideOptions(),
 		prompt.WithToolNames(c.effectiveToolNames(planCfg, false)),
 		c.memoryPromptOption(),
+		prompt.WithIndex(c.index != nil),
 	)...)
 	if err != nil {
 		return nil, err
@@ -1120,6 +1127,8 @@ func (c *coordinator) effectiveToolNames(agentCfg config.Agent, isSubAgent bool)
 			// The memory is the main agent's; subagents neither see the
 			// index nor write to it.
 			return isSubAgent || !c.cfg.Config().Options.MemoryEnabled()
+		case tools.CodebaseSearchToolName:
+			return c.index == nil
 		}
 		return false
 	})
@@ -1202,6 +1211,10 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 		tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, c.skillTracker, c.cfg.WorkingDir(), c.cfg.Config().Options.SkillsPaths...),
 		tools.NewWriteTool(c.lspManager, writePerms, c.history, c.filetracker, c.cfg.WorkingDir()),
 	)
+
+	if slices.Contains(allowed, tools.CodebaseSearchToolName) && c.index != nil {
+		allTools = append(allTools, tools.NewCodebaseSearchTool(c.index))
+	}
 
 	if slices.Contains(allowed, tools.MemoryToolName) {
 		if store := c.memoryStore(); store != nil {

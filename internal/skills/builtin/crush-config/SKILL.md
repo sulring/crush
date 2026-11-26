@@ -52,6 +52,27 @@ environment variables (names ending in `_KEY`, `_TOKEN`, `_SECRET`, … and the
 ones provider keys refer to); the user can let one through with
 `option env-passthrough NAME` (`options.shell_env_passthrough`).
 
+## Codebase search index
+
+Crush indexes the working directory for the agent's `codebase_search` tool:
+keyword search always, semantic search once an embedding model is set. The
+embedding endpoint is a provider entry (OpenAI-compatible `/embeddings`); a
+provider used only for embeddings needs no models:
+
+```bash
+provider add onprem --type openai-compat --base-url https://llm.internal/v1 --discover-models false
+option index embedding-provider onprem
+option index embedding-model qwen3-embedding-8b
+option index embedding-dimensions 1024   # optional Matryoshka truncation
+option index exclude 'generated/**'      # beyond .gitignore/.crushignore
+option index enabled false               # turn the index off
+```
+
+Changing the model or dimensions re-embeds everything in the background. The
+user can check progress and try queries with `crush index status` and
+`crush index search "<query>"`. Store an endpoint key with `crush secrets set
+onprem`, never in the config.
+
 ## crushrc at a glance
 
 A `crushrc` is a plain Bash script executed at load time with the same embedded

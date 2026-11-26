@@ -26,6 +26,10 @@ func openDBReadOnly(dbPath string) (*sql.DB, error) {
 }
 
 func openDB(dbPath string) (*sql.DB, error) {
+	return openDBWith(dbPath, pragmas)
+}
+
+func openDBWith(dbPath string, pragmas map[string]string) (*sql.DB, error) {
 	// Set pragmas for better performance via _pragma query params.
 	// Format: _pragma=name(value)
 	params := url.Values{}

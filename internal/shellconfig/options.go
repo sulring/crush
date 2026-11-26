@@ -43,6 +43,11 @@ import (
 //	option memory enabled false
 //	option memory auto-extract false
 //	option memory directory ~/notes/crush-memory
+//	option index enabled false
+//	option index exclude 'generated/**'
+//	option index embedding-provider onprem
+//	option index embedding-model qwen3-embedding-8b
+//	option index embedding-dimensions 1024
 //
 // Boolean shortcuts: for boolean fields, omitting the value sets it to true.
 func handleOption(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -65,6 +70,9 @@ func handleOption(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	}
 	if key == "memory" {
 		return optionMemory(o, args, stderr)
+	}
+	if key == "index" {
+		return optionIndex(o, args, stderr)
 	}
 
 	if key == "prompt" {
@@ -395,6 +403,52 @@ func optionMemory(options map[string]any, args []string, stderr io.Writer) error
 	}
 
 	slog.Info("Memory option set in shell config", "key", key, "value", value)
+	return nil
+}
+
+// optionIndex implements "option index <key> <value>" for the search
+// index settings under options.index. Keys starting with "embedding-" go
+// to options.index.embedding.
+func optionIndex(options map[string]any, args []string, stderr io.Writer) error {
+	const usageText = "usage: option index <enabled|max-files|max-file-size|exclude|embedding-provider|embedding-model|" +
+		"embedding-dimensions|embedding-query-prefix|embedding-batch-size|embedding-concurrency> <value>"
+	if len(args) != 4 {
+		return usage(stderr, usageText)
+	}
+	key, value := args[2], args[3]
+	idx := childMap(options, "index")
+
+	target, field := idx, key
+	if rest, ok := strings.CutPrefix(key, "embedding-"); ok {
+		target, field = childMap(idx, "embedding"), rest
+	}
+	jsonKey := strings.ReplaceAll(field, "-", "_")
+
+	switch key {
+	case "enabled":
+		parsed, err := parseBool(value)
+		if err != nil {
+			return usage(stderr, fmt.Sprintf("option index %s expects true/false, got %q", key, value))
+		}
+		target[jsonKey] = parsed
+	case "max-files", "max-file-size", "embedding-dimensions", "embedding-batch-size", "embedding-concurrency":
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 0 {
+			return usage(stderr, fmt.Sprintf("option index %s expects a non-negative number, got %q", key, value))
+		}
+		target[jsonKey] = parsed
+	case "exclude":
+		if value == "" {
+			return usage(stderr, "option index exclude requires a glob")
+		}
+		target[jsonKey] = appendArr(target, jsonKey, value)
+	case "embedding-provider", "embedding-model", "embedding-query-prefix":
+		target[jsonKey] = value
+	default:
+		return usage(stderr, fmt.Sprintf("option index: unknown key %q", key))
+	}
+
+	slog.Info("Index option set in shell config", "key", key, "value", value)
 	return nil
 }
 

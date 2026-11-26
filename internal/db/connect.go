@@ -281,3 +281,16 @@ func initGoose() error {
 
 	return gooseInitErr
 }
+
+// OpenFile opens a standalone SQLite database at path with Crush's usual
+// pragmas, except secure_delete, which costs too much for data that churns.
+// It runs no migrations and takes no data-directory lock; callers own the
+// schema and must close the database.
+func OpenFile(path string) (*sql.DB, error) {
+	p := make(map[string]string, len(pragmas))
+	for k, v := range pragmas {
+		p[k] = v
+	}
+	p["secure_delete"] = "OFF"
+	return openDBWith(path, p)
+}

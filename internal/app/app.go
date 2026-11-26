@@ -30,6 +30,7 @@ import (
 	"github.com/charmbracelet/crush/internal/herdr"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/hooks"
+	"github.com/charmbracelet/crush/internal/index"
 	"github.com/charmbracelet/crush/internal/log"
 	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/message"
@@ -68,6 +69,9 @@ type App struct {
 	AgentCoordinator agent.Coordinator
 
 	LSPManager *lsp.Manager
+
+	// Index is the working directory's search index, nil when off.
+	Index *index.Service
 
 	Skills *skills.Manager
 
@@ -782,6 +786,8 @@ func (app *App) setupEvents() {
 	app.subscribe(ctx, "sessions", app.Sessions.Subscribe)
 	app.subscribe(ctx, "messages", app.Messages.Subscribe)
 	app.subscribeMustDeliver(ctx, "permissions", app.Permissions.Subscribe)
+	app.startIndex(ctx)
+
 	app.subscribeMustDeliver(ctx, "permissions-notifications", app.Permissions.SubscribeNotifications)
 	app.subscribeMustDeliver(ctx, "question-batches", app.Questions.Subscribe)
 	app.subscribeMustDeliver(ctx, "question-notifications", app.Questions.SubscribeNotifications)
@@ -986,6 +992,7 @@ func (app *App) initCoderAgent(ctx context.Context, interactive bool) error {
 		ToolProgress: app.toolProgress,
 		Skills:       app.Skills,
 		HookRunner:   app.hookRunner,
+		Index:        app.Index,
 		Interactive:  interactive,
 		ShellOwner:   app,
 	})

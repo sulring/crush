@@ -277,6 +277,82 @@
         "command"
       ]
     },
+    "IndexEmbeddingOptions": {
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "ID of a configured provider serving an OpenAI-compatible /embeddings endpoint. Its base_url and api_key are used.",
+          "examples": [
+            "onprem"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "description": "Embedding model ID.",
+          "examples": [
+            "qwen3-embedding-8b"
+          ]
+        },
+        "dimensions": {
+          "type": "integer",
+          "description": "Keep only the first N dimensions of each vector (Matryoshka truncation). 0 keeps them all.",
+          "examples": [
+            1024
+          ]
+        },
+        "query_prefix": {
+          "type": "string",
+          "description": "Text put before search queries (not documents) when embedding them. Instruction-tuned models such as Qwen3-Embedding need one; the default suits them."
+        },
+        "batch_size": {
+          "type": "integer",
+          "description": "Chunks sent per embeddings request.",
+          "default": 32
+        },
+        "concurrency": {
+          "type": "integer",
+          "description": "Embeddings requests in flight at once.",
+          "default": 2
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "IndexOptions": {
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Index the working directory and give the agent the codebase_search tool.",
+          "default": true
+        },
+        "max_files": {
+          "type": "integer",
+          "description": "Stop indexing when the working directory holds more files than this.",
+          "default": 50000
+        },
+        "max_file_size": {
+          "type": "integer",
+          "description": "Skip files larger than this many bytes.",
+          "default": 1048576
+        },
+        "exclude": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "**/generated/**"
+            ]
+          },
+          "type": "array",
+          "description": "Extra paths to leave out, as globs relative to the working directory. .gitignore and .crushignore are honored already."
+        },
+        "embedding": {
+          "$ref": "#/$defs/IndexEmbeddingOptions",
+          "description": "Embedding model for semantic search. Without one the index is keyword-only."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "LSPConfig": {
       "properties": {
         "disabled": {
@@ -865,6 +941,10 @@
         "memory": {
           "$ref": "#/$defs/MemoryOptions",
           "description": "Personal per-project memory: facts the agent keeps across sessions, stored outside the repository."
+        },
+        "index": {
+          "$ref": "#/$defs/IndexOptions",
+          "description": "Local search index of the working directory behind the codebase_search tool: keyword (BM25) search, plus semantic search when an embedding model is configured."
         }
       },
       "additionalProperties": false,

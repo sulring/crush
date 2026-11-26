@@ -39,6 +39,8 @@ type Prompt struct {
 	// memory reports, at Build time, whether the personal memory is on
 	// and its index. Nil means the prompt has no memory.
 	memory func(ctx context.Context) (enabled bool, index string)
+	// indexEnabled reports whether the agent has the codebase_search tool.
+	indexEnabled bool
 }
 
 type PromptDat struct {
@@ -62,6 +64,8 @@ type PromptDat struct {
 	// when there are no memories yet.
 	MemoryEnabled bool
 	MemoryIndex   string
+	// IndexEnabled reports whether the codebase_search tool is available.
+	IndexEnabled bool
 }
 
 type ContextFile struct {
@@ -127,6 +131,14 @@ func WithSkillOverrides(disabled, enabled func(ctx context.Context) []string) Op
 func WithMemory(fn func(ctx context.Context) (enabled bool, index string)) Option {
 	return func(p *Prompt) {
 		p.memory = fn
+	}
+}
+
+// WithIndex tells the prompt whether the codebase_search tool is
+// available.
+func WithIndex(enabled bool) Option {
+	return func(p *Prompt) {
+		p.indexEnabled = enabled
 	}
 }
 
@@ -303,6 +315,7 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 		AvailSkillXML: availSkillXML,
 		CanWrite:      p.canWrite,
 		ToolNames:     p.toolNames,
+		IndexEnabled:  p.indexEnabled,
 	}
 	if p.memory != nil {
 		data.MemoryEnabled, data.MemoryIndex = p.memory(ctx)

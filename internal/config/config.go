@@ -599,6 +599,44 @@ type Options struct {
 	Sandbox              *SandboxOptions      `json:"sandbox,omitempty" jsonschema:"description=Opt-in bubblewrap sandbox for commands the agent runs (Linux only)."`
 	ShellEnvPassthrough  []string             `json:"shell_env_passthrough,omitempty" jsonschema:"description=Environment variables kept for commands the agent runs although they look like credentials. Names ending in _KEY\\, _TOKEN\\, _SECRET\\, _PASSWORD and the variables provider api_keys refer to are removed otherwise. Glob patterns; \"*\" turns removal off.,example=GH_TOKEN,example=AWS_*"`
 	Memory               *MemoryOptions       `json:"memory,omitempty" jsonschema:"description=Personal per-project memory: facts the agent keeps across sessions\\, stored outside the repository."`
+	Index                *IndexOptions        `json:"index,omitempty" jsonschema:"description=Local search index of the working directory behind the codebase_search tool: keyword (BM25) search\\, plus semantic search when an embedding model is configured."`
+}
+
+// IndexOptions configures the local codebase search index.
+type IndexOptions struct {
+	Enabled     *bool                  `json:"enabled,omitempty" jsonschema:"description=Index the working directory and give the agent the codebase_search tool.,default=true"`
+	MaxFiles    int                    `json:"max_files,omitempty" jsonschema:"description=Stop indexing when the working directory holds more files than this.,default=50000"`
+	MaxFileSize int64                  `json:"max_file_size,omitempty" jsonschema:"description=Skip files larger than this many bytes.,default=1048576"`
+	Exclude     []string               `json:"exclude,omitempty" jsonschema:"description=Extra paths to leave out\\, as globs relative to the working directory. .gitignore and .crushignore are honored already.,example=**/generated/**"`
+	Embedding   *IndexEmbeddingOptions `json:"embedding,omitempty" jsonschema:"description=Embedding model for semantic search. Without one the index is keyword-only."`
+}
+
+// IndexEmbeddingOptions selects the embedding model of the search index.
+type IndexEmbeddingOptions struct {
+	Provider    string `json:"provider,omitempty" jsonschema:"description=ID of a configured provider serving an OpenAI-compatible /embeddings endpoint. Its base_url and api_key are used.,example=onprem"`
+	Model       string `json:"model,omitempty" jsonschema:"description=Embedding model ID.,example=qwen3-embedding-8b"`
+	Dimensions  int    `json:"dimensions,omitempty" jsonschema:"description=Keep only the first N dimensions of each vector (Matryoshka truncation). 0 keeps them all.,example=1024"`
+	QueryPrefix string `json:"query_prefix,omitempty" jsonschema:"description=Text put before search queries (not documents) when embedding them. Instruction-tuned models such as Qwen3-Embedding need one; the default suits them."`
+	BatchSize   int    `json:"batch_size,omitempty" jsonschema:"description=Chunks sent per embeddings request.,default=32"`
+	Concurrency int    `json:"concurrency,omitempty" jsonschema:"description=Embeddings requests in flight at once.,default=2"`
+}
+
+// indexEmbeddingProvider returns the provider ID serving the search
+// index's embedding model, or "".
+func (o *Options) indexEmbeddingProvider() string {
+	if o == nil || o.Index == nil || o.Index.Embedding == nil {
+		return ""
+	}
+	return o.Index.Embedding.Provider
+}
+
+// IndexEnabled reports whether the codebase index is on. It is on by
+// default.
+func (o *Options) IndexEnabled() bool {
+	if o == nil || o.Index == nil || o.Index.Enabled == nil {
+		return true
+	}
+	return *o.Index.Enabled
 }
 
 // MemoryOptions configures the agent's personal per-project memory.
@@ -1327,6 +1365,7 @@ func allToolNames() []string {
 		"list_mcp_resources",
 		"read_mcp_resource",
 		"memory",
+		"codebase_search",
 	}
 }
 
@@ -1339,7 +1378,7 @@ func resolveAllowedTools(allTools []string, disabledTools []string) []string {
 }
 
 func resolveReadOnlyTools(tools []string) []string {
-	readOnlyTools := []string{"describe_image", "glob", "grep", "ls", "lsp_call_hierarchy", "lsp_definition", "lsp_symbols", "sourcegraph", "view"}
+	readOnlyTools := []string{"codebase_search", "describe_image", "glob", "grep", "ls", "lsp_call_hierarchy", "lsp_definition", "lsp_symbols", "sourcegraph", "view"}
 	// filter to only include tools that are in allowedtools (include mode)
 	return filterSlice(tools, readOnlyTools, true)
 }
@@ -1355,6 +1394,7 @@ func resolvePlanTools(tools []string) []string {
 		"agent_send",
 		"agent_status",
 		"agent_stop",
+		"codebase_search",
 		"describe_image",
 		"glob",
 		"grep",

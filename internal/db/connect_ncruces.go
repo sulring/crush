@@ -8,6 +8,7 @@ import (
 
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/driver"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
 )
 
 func openDBReadOnly(dbPath string) (*sql.DB, error) {
@@ -21,11 +22,20 @@ func openDBReadOnly(dbPath string) (*sql.DB, error) {
 }
 
 func openDB(dbPath string) (*sql.DB, error) {
+	return openDBWith(dbPath, pragmas)
+}
+
+func openDBWith(dbPath string, pragmas map[string]string) (*sql.DB, error) {
 	// Use BEGIN IMMEDIATE so writers acquire the reserved lock up front,
 	// preventing deferred-to-writer upgrade deadlocks. The "file:" prefix
 	// is required for the ncruces driver to parse query parameters.
 	dsn := fmt.Sprintf("file:%s?_txlock=immediate", dsnPathReplacer.Replace(dbPath))
 	db, err := driver.Open(dsn, func(c *sqlite3.Conn) error {
+		// FTS5 is a separate module in this driver; the search index
+		// needs it.
+		if err := fts5.Register(c); err != nil {
+			return fmt.Errorf("failed to register fts5: %w", err)
+		}
 		// Set pragmas for better performance via _pragma query params.
 		// Format: PRAGMA name = value;
 		for name, value := range pragmas {

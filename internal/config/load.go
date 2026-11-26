@@ -680,7 +680,9 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 			providerConfig.Models = mergeModels(providerConfig.Models, models)
 		}
 
-		if len(providerConfig.Models) == 0 {
+		// A provider serving only the search index's embedding model has
+		// no chat models, and needs none.
+		if len(providerConfig.Models) == 0 && id != c.Options.indexEmbeddingProvider() {
 			slog.Warn("Skipping custom provider because the provider has no models", "provider", id)
 			c.Providers.Del(id)
 			continue

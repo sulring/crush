@@ -250,6 +250,39 @@ option memory directory notes/memory
 	require.Error(t, err)
 }
 
+func TestOption_Index(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "crushrc")
+	jsonBytes, err := LoadShellConfig(t.Context(), path, []byte(`
+option index enabled true
+option index max-files 9000
+option index exclude 'gen/**'
+option index exclude '**/*.min.js'
+option index embedding-provider onprem
+option index embedding-model qwen3-embedding-8b
+option index embedding-dimensions 1024
+`))
+	require.NoError(t, err)
+
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(jsonBytes, &result))
+
+	idx := result["options"].(map[string]any)["index"].(map[string]any)
+	require.Equal(t, true, idx["enabled"])
+	require.EqualValues(t, 9000, idx["max_files"])
+	require.Equal(t, []any{"gen/**", "**/*.min.js"}, idx["exclude"])
+	emb := idx["embedding"].(map[string]any)
+	require.Equal(t, "onprem", emb["provider"])
+	require.Equal(t, "qwen3-embedding-8b", emb["model"])
+	require.EqualValues(t, 1024, emb["dimensions"])
+
+	_, err = LoadShellConfig(t.Context(), path, []byte(`option index max-files lots`))
+	require.Error(t, err)
+	_, err = LoadShellConfig(t.Context(), path, []byte(`option index bogus 1`))
+	require.Error(t, err)
+}
+
 func TestOption_BoolShorthand(t *testing.T) {
 	t.Parallel()
 
