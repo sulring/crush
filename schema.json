@@ -116,6 +116,10 @@
           "type": "object",
           "description": "User-defined shell commands that fire on hook events (e.g. PreToolUse)"
         },
+        "external_agents": {
+          "$ref": "#/$defs/ExternalAgents",
+          "description": "External agent CLIs (e.g. claude, codex, gemini) the agent can delegate tasks to like its own subagents"
+        },
         "env": {
           "additionalProperties": {
             "type": "string"
@@ -169,6 +173,82 @@
         }
       },
       "additionalProperties": false,
+      "type": "object"
+    },
+    "ExternalAgentConfig": {
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "Command that runs the agent non-interactively. Defaults to the preset's command for claude, codex and gemini",
+          "examples": [
+            "claude"
+          ]
+        },
+        "args": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "-p"
+            ]
+          },
+          "type": "array",
+          "description": "Arguments always passed to the command. Replaces the preset's arguments when set"
+        },
+        "prompt_via": {
+          "type": "string",
+          "enum": [
+            "arg",
+            "stdin"
+          ],
+          "description": "How the prompt reaches the command: appended as the last argument or written to stdin",
+          "default": "arg"
+        },
+        "read_args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Extra arguments for read-only tasks. Replaces the preset's read arguments when set"
+        },
+        "write_args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Extra arguments for tasks that may edit files. Replaces the preset's write arguments when set"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "description": "Environment variables set for the command. Values are used literally"
+        },
+        "description": {
+          "type": "string",
+          "description": "What this agent is good at; shown to the model when it picks an agent"
+        },
+        "timeout": {
+          "type": "integer",
+          "description": "Seconds a run may take before it is killed; 0 means no limit",
+          "default": 1800,
+          "examples": [
+            600
+          ]
+        },
+        "disabled": {
+          "type": "boolean",
+          "description": "Whether this external agent is disabled",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ExternalAgents": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ExternalAgentConfig"
+      },
       "type": "object"
     },
     "HookConfig": {

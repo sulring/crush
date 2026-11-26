@@ -75,6 +75,13 @@ func UnsupportedMediaResponse(modelName string) fantasy.ToolResponse {
 	return fantasy.NewTextErrorResponse(fmt.Sprintf("This model (%s) does not support image data.", modelName))
 }
 
+// ExternalAgentPermissionName is the tool name an external agent run asks
+// permission under. It is not a tool of its own: agent_dispatch and agent
+// both ask under it, so a session grant covers one external agent however
+// it is started, and allowing agent_dispatch does not silently allow
+// running another vendor's agent. Its params are the command line.
+const ExternalAgentPermissionName = "external_agent"
+
 // NewPermissionDeniedResponse returns a tool response indicating the user
 // denied permission, with StopTurn set so the agent loop does not retry.
 func NewPermissionDeniedResponse() fantasy.ToolResponse {

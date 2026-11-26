@@ -536,6 +536,8 @@ func (p *Permissions) renderHeader(contentWidth int) string {
 		if params, ok := p.permission.Params.(tools.BashPermissionsParams); ok {
 			lines = append(lines, p.renderKeyValue("Desc", params.Description, contentWidth))
 		}
+	case tools.ExternalAgentPermissionName:
+		lines = append(lines, p.renderKeyValue("Desc", p.permission.Description, contentWidth))
 	case tools.DownloadToolName:
 		if params, ok := p.permission.Params.(tools.DownloadPermissionsParams); ok {
 			lines = append(lines, p.renderKeyValue("URL", params.URL, contentWidth))
@@ -605,6 +607,8 @@ func (p *Permissions) renderContent(width int) string {
 	switch p.permission.ToolName {
 	case tools.BashToolName:
 		return p.renderBashContent(width)
+	case tools.ExternalAgentPermissionName:
+		return p.renderExternalAgentContent(width)
 	case tools.EditToolName:
 		return p.renderEditContent(width)
 	case tools.WriteToolName:
@@ -626,6 +630,20 @@ func (p *Permissions) renderContent(width int) string {
 	default:
 		return p.renderDefaultContent(width)
 	}
+}
+
+// renderExternalAgentContent shows the full command line an external agent
+// run would execute, prompt included.
+func (p *Permissions) renderExternalAgentContent(width int) string {
+	cmd, ok := p.permission.Params.(string)
+	if !ok || cmd == "" {
+		return p.renderDefaultContent(width)
+	}
+	command, err := common.SyntaxHighlightLexerName(p.com.Styles, cmd, "bash", p.com.Styles.Dialog.ContentPanelBg)
+	if err != nil {
+		command = cmd
+	}
+	return p.renderContentPanel(command, width)
 }
 
 func (p *Permissions) renderBashContent(width int) string {

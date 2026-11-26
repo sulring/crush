@@ -289,6 +289,10 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 		return nil, fmt.Errorf("invalid hook configuration: %w", err)
 	}
 
+	if err := cfg.ValidateExternalAgents(); err != nil {
+		return nil, fmt.Errorf("invalid external agent configuration: %w", err)
+	}
+
 	if err := cfg.ValidatePrompts(); err != nil {
 		return nil, fmt.Errorf("invalid prompt configuration: %w", err)
 	}
