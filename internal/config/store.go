@@ -419,6 +419,12 @@ func (s *ConfigStore) writeConfigFields(scope Scope, kv map[string]any) error {
 		v := string(data)
 		for _, key := range keys {
 			var sErr error
+			if _, del := kv[key].(deleteConfigField); del {
+				if v, sErr = sjson.Delete(v, key); sErr != nil {
+					return nil, fmt.Errorf("failed to delete config field %s: %w", key, sErr)
+				}
+				continue
+			}
 			if v, sErr = sjson.Set(v, key, kv[key]); sErr != nil {
 				return nil, fmt.Errorf("failed to set config field %s: %w", key, sErr)
 			}
@@ -426,6 +432,10 @@ func (s *ConfigStore) writeConfigFields(scope Scope, kv map[string]any) error {
 		return []byte(v), nil
 	})
 }
+
+// deleteConfigField, as a value in the fields map passed to
+// writeConfigFields, deletes the key instead of setting it.
+type deleteConfigField struct{}
 
 // mutateInMemory applies a copy-on-write change to the config without
 // persisting. Under writeMu it clones the live config, lets mutate edit the
@@ -535,6 +545,24 @@ func (s *ConfigStore) RemoveConfigField(scope Scope, key string) error {
 func (s *ConfigStore) UpdatePreferredModel(scope Scope, modelType SelectedModelType, model SelectedModel) error {
 	return s.update(scope, func(c *Config) map[string]any {
 		return s.updatePreferredModelFields(c, modelType, model)
+	})
+}
+
+// UnsetPreferredModel clears an optional model slot so that its consumers
+// fall back again (see [SelectedModelType.Fallbacks]), and removes it from
+// the config file at the given scope. The required large and small slots
+// cannot be unset.
+func (s *ConfigStore) UnsetPreferredModel(scope Scope, modelType SelectedModelType) error {
+	if !modelType.IsOptional() {
+		return fmt.Errorf("model type %q cannot be unset", modelType)
+	}
+	return s.update(scope, func(c *Config) map[string]any {
+		delete(c.Models, modelType)
+		// Drop the pin too, or a reload would reinstate the old choice.
+		delete(s.overrides.Models, modelType)
+		return map[string]any{
+			fmt.Sprintf("models.%s", modelType): deleteConfigField{},
+		}
 	})
 }
 
@@ -1529,8 +1557,7 @@ func (s *ConfigStore) reloadFromDiskLocked(ctx context.Context) error {
 		if resolveErr != nil {
 			setupErr = fmt.Errorf("failed to configure selected models during reload: %w", resolveErr)
 		} else {
-			cfg.Models[SelectedModelTypeLarge] = resolved.Large
-			cfg.Models[SelectedModelTypeSmall] = resolved.Small
+			resolved.apply(cfg)
 			s.SetupAgents()
 		}
 	}

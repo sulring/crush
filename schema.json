@@ -77,7 +77,7 @@
             "$ref": "#/$defs/SelectedModel"
           },
           "type": "object",
-          "description": "Model configurations for different model types"
+          "description": "Model configurations for different model types. large and small are required; plan (plan mode; falls back to large), research (read-only subagents; falls back to large), web (agentic fetch; falls back to research if set, else small), subagent_write (subagents that edit files; falls back to large) and vision (image description; no fallback) are optional"
         },
         "providers": {
           "additionalProperties": {

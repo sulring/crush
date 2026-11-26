@@ -334,6 +334,11 @@ func (w *testWorkspace) UpdatePreferredModel(_ config.Scope, modelType config.Se
 	return nil
 }
 
+func (w *testWorkspace) UnsetPreferredModel(_ config.Scope, modelType config.SelectedModelType) error {
+	delete(w.cfg.Models, modelType)
+	return nil
+}
+
 func TestModelSettingsChangeWhileAgentBusy(t *testing.T) {
 	t.Parallel()
 	u, ws := newPlanUI(t, "sess-1")

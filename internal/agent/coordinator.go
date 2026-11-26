@@ -170,6 +170,10 @@ type coordinator struct {
 	// models is shared by every agent; rebuildMu serializes rebuilds of it.
 	models    csync.Value[coordinatorModels]
 	rebuildMu sync.Mutex
+	// optionalModelErrs remembers the last build error of each optional
+	// model slot, so a slot that keeps failing is logged once rather than
+	// on every turn. Guarded by rebuildMu.
+	optionalModelErrs map[config.SelectedModelType]string
 
 	// awsRefresh shares one AWS SSO login among requests that need it.
 	awsRefresh singleflight.Group
@@ -319,7 +323,8 @@ func NewCoordinator(ctx context.Context, opts CoordinatorOptions) (Coordinator, 
 		return nil, err
 	}
 
-	planAgent, err := c.buildAgent(ctx, &c.readyWg, planSystemPrompt, planCfg, false)
+	// The plan agent runs on the plan model slot, which falls back to large.
+	planAgent, err := c.buildAgentWithModels(ctx, &c.readyWg, planSystemPrompt, planCfg, false, c.planModels)
 	if err != nil {
 		return nil, err
 	}

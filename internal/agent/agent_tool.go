@@ -113,8 +113,11 @@ func (c *coordinator) taskAgentConfig(access string) (config.Agent, bool) {
 
 // buildTaskAgent schedules one variant of the task subagent into ready; the
 // caller waits on the group, so several variants can build concurrently.
-// modelsFn, when set, replaces the shared subagent model set; a dispatch
-// with a model override uses it to run the variant on the overridden model.
+// modelsFn, when set, replaces the variant's model set; a dispatch with a
+// model override uses it to run the variant on the overridden model.
+// Without one, a read-only variant runs on the research slot and a writing
+// one on the subagent_write slot, both falling back to the subagent large
+// model.
 func (c *coordinator) buildTaskAgent(ctx context.Context, ready *errgroup.Group, agentCfg config.Agent, canWrite bool, modelsFn func() ModelSet) (SessionAgent, error) {
 	pr, err := c.newPrompt("task",
 		prompt.WithWorkingDir(c.cfg.WorkingDir()),
@@ -122,6 +125,9 @@ func (c *coordinator) buildTaskAgent(ctx context.Context, ready *errgroup.Group,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if modelsFn == nil {
+		modelsFn = c.taskModels(canWrite)
 	}
 	return c.buildAgentWithModels(ctx, ready, pr, agentCfg, true, modelsFn)
 }

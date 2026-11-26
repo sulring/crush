@@ -245,15 +245,34 @@ Usage:
   model rm <provider>/<id>
 ```
 
-#### `model large`, `model small`
+#### `model large`, `model small`, and the optional slots
 
-Set the large or small model slot. With no model argument, print the current
-selection.
+Set a model slot. With no model argument, print the current selection.
+
+`large` and `small` are always set. The other slots are optional: leave one
+unset and its work runs on the model it falls back to, so a config that sets
+none of them behaves exactly as before.
+
+| Slot             | Used by                                    | When unset, uses             |
+| ---------------- | ------------------------------------------ | ---------------------------- |
+| `large`          | the main (coder) agent                     | (required)                   |
+| `small`          | titles, summaries, and other small tasks   | (required)                   |
+| `plan`           | the main agent in plan mode                | `large`                      |
+| `research`       | read-only subagents                        | `large`                      |
+| `web`            | `agentic_fetch` (web search and fetch)     | `research` if set, else `small` |
+| `subagent_write` | subagents that can edit files              | `large`                      |
+| `vision`         | describing images                          | nothing; the feature is off  |
+
+A model override passed to a single `agent_dispatch` call still wins over
+these slots. In the TUI, the model picker cycles slots with `tab` and
+`shift+tab`, and `ctrl+r` clears an optional slot back to its default. An
+optional slot naming a model that is not available is ignored with a warning.
 
 ```text
 Usage:
   model large [<provider>/<id>] [flags]
   model small [<provider>/<id>] [flags]
+  model plan|research|web|subagent_write|vision [<provider>/<id>] [flags]
 
 Flags:
       --think                       enable thinking mode
@@ -270,6 +289,8 @@ Flags:
 ```bash
 model large openai/gpt-4o --think
 echo "coding with: $(model large)"   # prints: openai/gpt-4o
+model research anthropic/claude-haiku-4-5
+model web openai/gpt-4o-mini
 ```
 
 ### mcp

@@ -378,8 +378,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure selected models: %w", err)
 	}
-	cfg.Models[SelectedModelTypeLarge] = resolved.Large
-	cfg.Models[SelectedModelTypeSmall] = resolved.Small
+	resolved.apply(cfg)
 
 	// Persist any fallback corrections while we still hold writeMu.
 	if resolved.LargeFallback {
@@ -970,6 +969,32 @@ type resolvedModels struct {
 	Small         SelectedModel
 	LargeFallback bool // true if Large was corrected to a default
 	SmallFallback bool // true if Small was corrected to a default
+
+	// Optional holds the optional slots that are set and name a known
+	// model. A slot that is unset, or whose selection is invalid, is absent
+	// so its consumers fall back. An invalid one is never persisted away,
+	// so fixing the catalog or the provider brings it back.
+	Optional map[SelectedModelType]SelectedModel
+}
+
+// apply writes the resolved selections into cfg.Models, dropping optional
+// slots that did not resolve and keys that name no slot at all.
+func (r resolvedModels) apply(cfg *Config) {
+	if cfg.Models == nil {
+		cfg.Models = make(map[SelectedModelType]SelectedModel)
+	}
+	for t := range cfg.Models {
+		if t.IsOptional() {
+			if _, ok := r.Optional[t]; !ok {
+				delete(cfg.Models, t)
+			}
+		} else if !t.IsValid() {
+			delete(cfg.Models, t)
+		}
+	}
+	cfg.Models[SelectedModelTypeLarge] = r.Large
+	cfg.Models[SelectedModelTypeSmall] = r.Small
+	maps.Copy(cfg.Models, r.Optional)
 }
 
 // resolveSelectedModels validates the user's configured model selections
@@ -1014,7 +1039,60 @@ func resolveSelectedModels(cfg *Config, knownProviders []catwalk.Provider) (reso
 
 	result.Large = large
 	result.Small = small
+	result.Optional = resolveOptionalModels(cfg, large, small)
 	return result, nil
+}
+
+// resolveOptionalModels validates the optional model slots. Each is
+// resolved only when set. A selection that omits its provider takes the
+// provider of the slot it would fall back to. One that names no known model
+// is reported and left out, so the slot falls back rather than failing
+// startup.
+func resolveOptionalModels(cfg *Config, large, small SelectedModel) map[SelectedModelType]SelectedModel {
+	// Seed with the required slots so fallbacks can find a provider; they
+	// are removed again before returning.
+	models := map[SelectedModelType]SelectedModel{
+		SelectedModelTypeLarge: large,
+		SelectedModelTypeSmall: small,
+	}
+	for t := range cfg.Models {
+		if !t.IsValid() {
+			slog.Warn("Ignoring unknown model type in config", "type", t, "valid", AllSelectedModelTypes())
+		}
+	}
+	for _, t := range AllSelectedModelTypes() {
+		if !t.IsOptional() {
+			continue
+		}
+		sel, ok := cfg.Models[t]
+		if !ok {
+			continue
+		}
+		// Only the provider is inherited: other settings belong to the
+		// fallback's model and may not suit this one.
+		var def SelectedModel
+		for _, fb := range t.Fallbacks() {
+			if m, ok := models[fb]; ok {
+				def.Provider = m.Provider
+				break
+			}
+		}
+		resolved, invalid := applySelection(cfg, def, sel)
+		if invalid || resolved.Model == "" || resolved.Provider == "" {
+			slog.Warn(
+				"Ignoring invalid optional model selection, falling back",
+				"type", t,
+				"provider", cmp.Or(sel.Provider, def.Provider),
+				"model", sel.Model,
+				"fallback", t.Fallbacks(),
+			)
+			continue
+		}
+		models[t] = resolved
+	}
+	delete(models, SelectedModelTypeLarge)
+	delete(models, SelectedModelTypeSmall)
+	return models
 }
 
 // applySelection overlays a configured selection onto def. It reports a

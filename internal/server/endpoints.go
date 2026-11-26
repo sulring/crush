@@ -544,6 +544,14 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Fails(400, 404, 500).
 			Handle(c.handlePostWorkspaceConfigModel),
 
+		apigen.Post("/v1/workspaces/{id}/config/model/unset").
+			Summary("Clear an optional model slot").
+			Tags("config").
+			PathParam("id", "Workspace ID").
+			Accepts(proto.ConfigModelUnsetRequest{}).
+			Fails(400, 404, 500).
+			Handle(c.handlePostWorkspaceConfigModelUnset),
+
 		apigen.Post("/v1/workspaces/{id}/config/compact").
 			Summary("Set compact mode").
 			Tags("config").

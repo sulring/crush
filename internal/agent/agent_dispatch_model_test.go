@@ -178,7 +178,7 @@ func TestResolveModelOverride(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			sel, ok, refusal := c.resolveModelOverride(tt.params, tt.parent)
+			sel, ok, refusal := c.resolveModelOverride(accessRead, tt.params, tt.parent)
 			if tt.refusal != "" {
 				require.NotEmpty(t, refusal)
 				require.Contains(t, refusal, tt.refusal)
@@ -210,7 +210,7 @@ func TestResolveModelOverrideRidesNonReasoningSubDefault(t *testing.T) {
 	small := c.subAgentModels().Small
 	c.models.Set(coordinatorModels{large: small, subLarge: small, small: small})
 
-	_, ok, refusal := c.resolveModelOverride(AgentDispatchParams{Reasoning: "on"}, Model{})
+	_, ok, refusal := c.resolveModelOverride(accessRead, AgentDispatchParams{Reasoning: "on"}, Model{})
 	require.True(t, ok)
 	require.Contains(t, refusal, "does not support reasoning")
 }
@@ -590,7 +590,7 @@ func TestModelOverrideSkipsDisabledProvider(t *testing.T) {
 	other.Disable = true
 	cfg.Providers.Set("other", other)
 
-	_, _, refusal := c.resolveModelOverride(AgentDispatchParams{Model: "other-model", Provider: "other"}, Model{})
+	_, _, refusal := c.resolveModelOverride(accessRead, AgentDispatchParams{Model: "other-model", Provider: "other"}, Model{})
 	require.Equal(t, `provider "other" is not available; use one of: mock`, refusal)
 
 	catalog := dispatchModelCatalog(cfg, Model{})
@@ -610,7 +610,7 @@ func TestDispatchModelCatalog(t *testing.T) {
 		"\n- `mock`: mock-model, mock-reasoner [low|high], mock-thinker [on|off]"+
 		"\n- `other`: other-model", catalog)
 
-	_, _, refusal := c.resolveModelOverride(AgentDispatchParams{Model: "gone-model", Provider: "mock"}, Model{})
+	_, _, refusal := c.resolveModelOverride(accessRead, AgentDispatchParams{Model: "gone-model", Provider: "mock"}, Model{})
 	require.Equal(t, `model "gone-model" is not available from provider "mock"; use one of: mock-model, mock-reasoner [low|high], mock-thinker [on|off]`, refusal)
 }
 

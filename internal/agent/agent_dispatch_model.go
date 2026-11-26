@@ -27,7 +27,9 @@ func (c *coordinator) mainModel() Model {
 // the model selection a subagent should run on. ok is false when no
 // override was requested. A non-empty refusal means one was requested but
 // cannot be served; it goes back to the model so the call can be retried.
-func (c *coordinator) resolveModelOverride(params AgentDispatchParams, parentModel Model) (sel config.SelectedModel, ok bool, refusal string) {
+// access picks the subagent variant whose default model a reasoning-only
+// override adjusts.
+func (c *coordinator) resolveModelOverride(access string, params AgentDispatchParams, parentModel Model) (sel config.SelectedModel, ok bool, refusal string) {
 	provider := strings.TrimSpace(params.Provider)
 	model := strings.TrimSpace(params.Model)
 	reasoning := strings.TrimSpace(params.Reasoning)
@@ -37,8 +39,9 @@ func (c *coordinator) resolveModelOverride(params AgentDispatchParams, parentMod
 	case provider != "" && model == "":
 		return config.SelectedModel{}, false, "provider is given without model; pass model as well"
 	case model == "":
-		// Reasoning alone rides the subagent's default selection.
-		sub := c.subAgentModels().Large
+		// Reasoning alone rides the default selection of the subagent
+		// variant for this access level.
+		sub := c.taskModels(accessOrRead(access) == accessWrite)().Large
 		if sub.Model == nil {
 			return config.SelectedModel{}, false, "no subagent model is configured"
 		}
@@ -167,7 +170,7 @@ func modelDisplayName(m Model) string {
 // override the caller keeps the shared agent taskAgents built; with one,
 // the entry keeps the dedicated agent so reopens run on the same model.
 func (c *coordinator) overrideDispatchAgent(ctx context.Context, access string, params AgentDispatchParams, parentModel Model) (SessionAgent, config.SelectedModel, bool, string) {
-	sel, ok, refusal := c.resolveModelOverride(params, parentModel)
+	sel, ok, refusal := c.resolveModelOverride(access, params, parentModel)
 	if refusal != "" || !ok {
 		return nil, config.SelectedModel{}, false, refusal
 	}

@@ -45,6 +45,12 @@ type ActionSelectModel struct {
 	ReAuthenticate bool
 }
 
+// ActionUnsetModel is a message asking to clear an optional model slot so
+// it falls back to its default again.
+type ActionUnsetModel struct {
+	ModelType config.SelectedModelType
+}
+
 // Messages for commands
 type (
 	ActionNewSession              struct{}
