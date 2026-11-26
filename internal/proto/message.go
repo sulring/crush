@@ -207,6 +207,20 @@ type SubAgentReport struct {
 
 func (SubAgentReport) isPart() {}
 
+// JobReport tells the agent that a background job it started has exited.
+type JobReport struct {
+	JobID       string        `json:"job_id"`
+	Command     string        `json:"command"`
+	Description string        `json:"description,omitempty"`
+	ExitCode    int           `json:"exit_code"`
+	Reason      string        `json:"reason"`
+	Duration    time.Duration `json:"duration"`
+	OutputTail  string        `json:"output_tail,omitempty"`
+	OutputPath  string        `json:"output_path,omitempty"`
+}
+
+func (JobReport) isPart() {}
+
 // MarshalJSON implements the [json.Marshaler] interface.
 func (m Message) MarshalJSON() ([]byte, error) {
 	parts, err := MarshalParts(m.Parts)
@@ -521,6 +535,7 @@ const (
 	finishType         partType = "finish"
 	shellCommandType   partType = "shell_command"
 	subAgentReportType partType = "sub_agent_report"
+	jobReportType      partType = "job_report"
 )
 
 type partWrapper struct {
@@ -554,6 +569,8 @@ func MarshalParts(parts []ContentPart) ([]byte, error) {
 			typ = shellCommandType
 		case SubAgentReport:
 			typ = subAgentReportType
+		case JobReport:
+			typ = jobReportType
 		default:
 			return nil, fmt.Errorf("unknown part type: %T", part)
 		}
@@ -639,6 +656,12 @@ func UnmarshalParts(data []byte) ([]ContentPart, error) {
 			parts = append(parts, part)
 		case subAgentReportType:
 			part := SubAgentReport{}
+			if err := json.Unmarshal(wrapper.Data, &part); err != nil {
+				return nil, err
+			}
+			parts = append(parts, part)
+		case jobReportType:
+			part := JobReport{}
 			if err := json.Unmarshal(wrapper.Data, &part); err != nil {
 				return nil, err
 			}

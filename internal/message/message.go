@@ -635,6 +635,7 @@ const (
 	finishType         partType = "finish"
 	shellCommandType   partType = "shell_command"
 	subAgentReportType partType = "sub_agent_report"
+	jobReportType      partType = "job_report"
 )
 
 type partWrapper struct {
@@ -667,6 +668,8 @@ func marshalParts(parts []ContentPart) ([]byte, error) {
 			typ = shellCommandType
 		case SubAgentReport:
 			typ = subAgentReportType
+		case JobReport:
+			typ = jobReportType
 		default:
 			return nil, fmt.Errorf("unknown part type: %T", part)
 		}
@@ -727,6 +730,8 @@ func unmarshalPart(typ partType, data json.RawMessage) (ContentPart, error) {
 		return decodePart[ShellCommand](data)
 	case subAgentReportType:
 		return decodePart[SubAgentReport](data)
+	case jobReportType:
+		return decodePart[JobReport](data)
 	default:
 		return nil, fmt.Errorf("unknown part type: %s", typ)
 	}

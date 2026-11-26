@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/stretchr/testify/require"
@@ -249,4 +250,37 @@ func TestAppendContentKeepsContext(t *testing.T) {
 	msg := &Message{Parts: []ContentPart{TextContent{Text: "a", Hidden: true, Context: "ctx"}}}
 	msg.AppendContent("b")
 	require.Equal(t, TextContent{Text: "ab", Hidden: true, Context: "ctx"}, msg.Content())
+}
+
+func TestJobReportPromptRoundTrip(t *testing.T) {
+	t.Parallel()
+	report := JobReport{
+		JobID:       "01F",
+		Command:     "make test",
+		Description: "tests",
+		ExitCode:    1,
+		Reason:      "exited",
+		Duration:    65 * time.Second,
+		OutputTail:  "FAIL x\nexit status 1",
+		OutputPath:  "/tmp/out.log",
+	}
+	text := report.PromptText()
+	require.True(t, strings.HasPrefix(text, `<background-job-report id="01F" status="exited" exit_code="1" duration="1m5s">`))
+	require.Contains(t, text, "command: make test\n")
+	require.Contains(t, text, "full output: /tmp/out.log")
+	require.True(t, report.Failed())
+
+	got, ok := ParseJobReportPrompt(text)
+	require.True(t, ok)
+	require.Equal(t, JobReport{JobID: "01F", Command: "make test", ExitCode: 1, Reason: "exited"}, got)
+
+	_, ok = ParseJobReportPrompt("just a prompt")
+	require.False(t, ok)
+
+	msg := Message{Role: User, Parts: []ContentPart{report}}
+	require.False(t, msg.IsPrompt())
+	require.Equal(t, []JobReport{report}, msg.JobReports())
+	ai := msg.ToAIMessage()
+	require.Len(t, ai, 1)
+	require.Contains(t, ai[0].Content[0].(fantasy.TextPart).Text, "<background-job-report")
 }

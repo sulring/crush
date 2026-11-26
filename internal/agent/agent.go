@@ -92,10 +92,11 @@ type SessionAgentCall struct {
 	// session Run returns ErrSessionIdle instead of starting one.
 	QueueOnly bool
 	Prompt    string
-	// Report is a subagent report this call delivers. It is written to
-	// the transcript only when delivered, so it lands where the model
-	// reads it. Prompt is still what the model reads for it.
-	Report *message.SubAgentReport
+	// Report is a subagent or background job report this call delivers.
+	// It is written to the transcript only when delivered, so it lands
+	// where the model reads it. Prompt is still what the model reads for
+	// it.
+	Report message.Report
 	// Model is the large model the options below were built for. Run pins
 	// an unset one to the current model on entry.
 	Model            Model
@@ -468,7 +469,7 @@ func (a *sessionAgent) enqueueCall(call SessionAgentCall) {
 }
 
 // insertQueued appends call, except that the user's own prompts go ahead of
-// queued subagent reports: delivered together they read as one message, and
+// queued subagent and job reports: delivered together they read as one message, and
 // a short line trailing a long report gets missed.
 func insertQueued(queue []SessionAgentCall, call SessionAgentCall) []SessionAgentCall {
 	at := len(queue)
@@ -571,7 +572,7 @@ func (a *sessionAgent) settleDroppedCalls(drops []SessionAgentCall) {
 	for _, d := range drops {
 		if d.Report != nil {
 			if _, err := a.createUserMessage(ctx, d, ""); err != nil {
-				slog.Error("Failed to record a dropped subagent report", "session_id", d.SessionID, "error", err)
+				slog.Error("Failed to record a dropped report", "session_id", d.SessionID, "error", err)
 			}
 		}
 		if d.RunID == "" {
@@ -1743,7 +1744,7 @@ func (a *sessionAgent) createUserMessage(ctx context.Context, call SessionAgentC
 	if call.Report != nil {
 		return a.messages.Create(ctx, call.SessionID, message.CreateMessageParams{
 			Role:  message.User,
-			Parts: []message.ContentPart{*call.Report},
+			Parts: []message.ContentPart{call.Report},
 		})
 	}
 	parts := []message.ContentPart{message.TextContent{Text: call.Prompt, Hidden: call.HiddenUserMessage, Context: modelContext}}

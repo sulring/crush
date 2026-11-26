@@ -204,6 +204,10 @@ type coordinator struct {
 	// the busy check sees subagents the main agent is not running itself.
 	subSessionsMu sync.Mutex
 	subSessions   map[string]int
+	// blockingSubAgents maps the session of each blocking subagent run in
+	// flight to the agent running it, so a background job it started can
+	// report to it while it still runs. Guarded by subSessionsMu.
+	blockingSubAgents map[string]SessionAgent
 	// settleMu serializes transcript repairs so two readers cannot both
 	// settle one orphaned call.
 	settleMu sync.Mutex
@@ -399,13 +403,13 @@ func (c *coordinator) RunAccepted(ctx context.Context, accept *AcceptedRun, sess
 // Accepted so sessionAgent.Run can consume the accept reservation under
 // dispatchMu; when nil (the in-process/local path) no accept tracking
 // applies.
-// runReport delivers a subagent report: it folds into a turn in progress, or
-// starts one.
-func (c *coordinator) runReport(ctx context.Context, sessionID string, report message.SubAgentReport) (*fantasy.AgentResult, error) {
-	return c.run(ctx, nil, &report, sessionID, report.PromptText())
+// runReport delivers a subagent or background job report: it folds into a
+// turn in progress, or starts one.
+func (c *coordinator) runReport(ctx context.Context, sessionID string, report message.Report) (*fantasy.AgentResult, error) {
+	return c.run(ctx, nil, report, sessionID, report.PromptText())
 }
 
-func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, report *message.SubAgentReport, sessionID string, prompt string, attachments ...message.Attachment) (*fantasy.AgentResult, error) {
+func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, report message.Report, sessionID string, prompt string, attachments ...message.Attachment) (*fantasy.AgentResult, error) {
 	if err := c.readyWg.Wait(); err != nil {
 		return nil, err
 	}
@@ -1147,14 +1151,15 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	// File tools write from Crush's own process, outside the sandbox, so
 	// writes that leave it are always put to the user.
 	writePerms := tools.SandboxPermissions(c.permissions, c.sandbox)
+	jobHooks := c.jobHooks()
 
 	allTools = append(
 		allTools,
-		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Options.DataDirectory, c.cfg.Config().Options.Attribution, modelID, c.cfg.Config().Options.GetMaxBackgroundJobs(), c.cfg.Config().Options.GetCoreutils(), c.sandbox, c.cfg.Config().Permissions, c.shellOwner, c.toolProgress),
+		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Options.DataDirectory, c.cfg.Config().Options.Attribution, modelID, c.cfg.Config().Options.GetMaxBackgroundJobs(), c.cfg.Config().Options.GetCoreutils(), c.sandbox, c.cfg.Config().Permissions, c.shellOwner, c.toolProgress, jobHooks),
 		tools.NewCrushInfoTool(c.cfg, c.lspManager, c.allSkills, c.activeSkills, c.skillTracker, c.sandbox),
 		tools.NewCrushLogsTool(logFile),
-		tools.NewJobOutputTool(c.cfg.Config().Options.DataDirectory, c.toolProgress),
-		tools.NewJobKillTool(),
+		tools.NewJobOutputTool(c.cfg.Config().Options.DataDirectory, c.toolProgress, jobHooks),
+		tools.NewJobKillTool(jobHooks),
 		tools.NewDownloadTool(writePerms, c.cfg.WorkingDir(), nil),
 		tools.NewEditTool(c.lspManager, writePerms, c.history, c.filetracker, c.cfg.WorkingDir()),
 		tools.NewMultiEditTool(c.lspManager, writePerms, c.history, c.filetracker, c.cfg.WorkingDir()),
@@ -2024,7 +2029,7 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 		return fantasy.ToolResponse{}, err
 	}
 
-	done := c.trackSubSession(session.ID)
+	done := c.trackBlockingSubAgent(session.ID, params.Agent)
 	result, err := params.Agent.Run(ctx, call)
 	done()
 	c.askToSignInAgain(err, call.Model)

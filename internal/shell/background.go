@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/charmbracelet/crush/internal/pubsub"
 )
 
 const (
@@ -28,20 +30,62 @@ type BackgroundShell struct {
 	Description string
 	Shell       *Shell
 	WorkingDir  string
+	// SessionID is the session whose agent started the job.
+	SessionID string
+	// StartedAt is when the job started.
+	StartedAt time.Time
+	// Timeout is how long the job may run before it is killed; 0 means
+	// no limit.
+	Timeout     time.Duration
 	owner       any // Who started the shell, for KillOwned
+	manager     *BackgroundShellManager
 	ctx         context.Context
 	cancel      context.CancelFunc
 	stdout      *cappedBuffer
 	stderr      *cappedBuffer
 	done        chan struct{}
 	exitErr     error
+	endedAt     time.Time    // Set before done is closed.
 	completedAt atomic.Int64 // Unix timestamp when job completed (0 if still running)
+
+	notifyOnExit atomic.Bool
+	background   atomic.Bool
+	notified     atomic.Bool
+	consumed     atomic.Bool
+
+	reasonMu sync.Mutex
+	reason   ExitReason
 }
 
 // BackgroundShellManager manages background shell instances.
 type BackgroundShellManager struct {
 	mu     sync.Mutex
 	shells map[string]*BackgroundShell
+
+	eventsOnce sync.Once
+	events     *pubsub.Broker[JobEvent]
+}
+
+// JobOptions configures a job started with
+// [BackgroundShellManager.StartJob].
+type JobOptions struct {
+	// Owner is a comparable value identifying who started the job, so
+	// [BackgroundShellManager.KillOwned] can stop it with that owner's
+	// other jobs.
+	Owner      any
+	SessionID  string
+	WorkingDir string
+	BlockFuncs []BlockFunc
+	Coreutils  CoreutilsMode
+	// Sandbox, when non-nil, runs the command's programs in bubblewrap.
+	Sandbox     *Sandbox
+	Command     string
+	Description string
+	MaxJobs     int
+	// Timeout kills the job once it has run this long; 0 means no limit.
+	Timeout time.Duration
+	// NotifyOnExit asks for the job's owner to be told when it exits.
+	NotifyOnExit bool
 }
 
 var (
@@ -69,50 +113,91 @@ func GetBackgroundShellManager() *BackgroundShellManager {
 // [BackgroundShellManager.KillOwned] can stop it with that owner's other
 // shells. A non-nil sandbox runs the command's programs in bubblewrap.
 func (m *BackgroundShellManager) Start(ctx context.Context, owner any, workingDir string, blockFuncs []BlockFunc, coreutils CoreutilsMode, sandbox *Sandbox, command, description string, maxJobs int) (*BackgroundShell, error) {
+	return m.StartJob(ctx, JobOptions{
+		Owner:       owner,
+		WorkingDir:  workingDir,
+		BlockFuncs:  blockFuncs,
+		Coreutils:   coreutils,
+		Sandbox:     sandbox,
+		Command:     command,
+		Description: description,
+		MaxJobs:     maxJobs,
+	})
+}
+
+// StartJob creates and starts a new background shell configured by opts,
+// unless opts.MaxJobs jobs are already running.
+func (m *BackgroundShellManager) StartJob(ctx context.Context, opts JobOptions) (*BackgroundShell, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if running := m.prune(); running >= maxJobs {
-		return nil, fmt.Errorf("maximum number of running background jobs (%d) reached. Please terminate or wait for some jobs to complete", maxJobs)
+	if running := m.prune(); running >= opts.MaxJobs {
+		return nil, fmt.Errorf("maximum number of running background jobs (%d) reached. Please terminate or wait for some jobs to complete", opts.MaxJobs)
 	}
 
 	id := fmt.Sprintf("%03X", idCounter.Add(1))
 
 	shell := NewShell(&Options{
-		WorkingDir: workingDir,
-		BlockFuncs: blockFuncs,
-		Coreutils:  coreutils,
-		Sandbox:    sandbox,
+		WorkingDir: opts.WorkingDir,
+		BlockFuncs: opts.BlockFuncs,
+		Coreutils:  opts.Coreutils,
+		Sandbox:    opts.Sandbox,
 	})
 
 	shellCtx, cancel := context.WithCancel(ctx)
 
 	bgShell := &BackgroundShell{
 		ID:          id,
-		Command:     command,
-		Description: description,
-		WorkingDir:  workingDir,
+		Command:     opts.Command,
+		Description: opts.Description,
+		WorkingDir:  opts.WorkingDir,
+		SessionID:   opts.SessionID,
+		StartedAt:   time.Now(),
+		Timeout:     max(opts.Timeout, 0),
 		Shell:       shell,
-		owner:       owner,
+		owner:       opts.Owner,
+		manager:     m,
 		ctx:         shellCtx,
 		cancel:      cancel,
 		stdout:      newCappedBuffer(maxKeptOutput),
 		stderr:      newCappedBuffer(maxKeptOutput),
 		done:        make(chan struct{}),
 	}
+	bgShell.notifyOnExit.Store(opts.NotifyOnExit)
 
 	m.shells[id] = bgShell
 
 	go func() {
-		defer close(bgShell.done)
-
-		err := shell.ExecStream(shellCtx, command, bgShell.stdout, bgShell.stderr)
+		err := shell.ExecStream(shellCtx, opts.Command, bgShell.stdout, bgShell.stderr)
 
 		bgShell.exitErr = err
-		bgShell.completedAt.Store(time.Now().Unix())
+		bgShell.setReason(ExitReasonExited)
+		bgShell.endedAt = time.Now()
+		bgShell.completedAt.Store(bgShell.endedAt.Unix())
+		close(bgShell.done)
+		if bgShell.IsBackground() {
+			m.publish(JobEventExited, bgShell)
+		}
 	}()
 
+	if bgShell.Timeout > 0 {
+		go bgShell.enforceTimeout()
+	}
+
 	return bgShell, nil
+}
+
+// enforceTimeout kills the job once its timeout elapses.
+func (bs *BackgroundShell) enforceTimeout() {
+	timer := time.NewTimer(bs.Timeout)
+	defer timer.Stop()
+	select {
+	case <-bs.done:
+	case <-timer.C:
+		if bs.setReason(ExitReasonTimeout) {
+			bs.cancel()
+		}
+	}
 }
 
 // prune drops finished jobs that are past retention or beyond
@@ -169,6 +254,9 @@ func (m *BackgroundShellManager) Remove(id string) error {
 	return err
 }
 
+// ErrJobFinished is returned when stopping a job that already exited.
+var ErrJobFinished = errors.New("background shell has already finished")
+
 // killWaitTimeout bounds how long Kill waits for a cancelled shell to
 // report done before giving up and returning.
 const killWaitTimeout = 5 * time.Second
@@ -182,7 +270,30 @@ func (m *BackgroundShellManager) Kill(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	shell.setReason(ExitReasonKilledByUser)
 	shell.cancel()
+	return awaitKilled(ctx, shell)
+}
+
+// Terminate kills a job for the given reason but, unlike
+// [BackgroundShellManager.Kill], keeps it tracked so its final output and
+// exit reason stay readable. It waits as Kill does.
+func (m *BackgroundShellManager) Terminate(ctx context.Context, id string, reason ExitReason) error {
+	shell, ok := m.Get(id)
+	if !ok {
+		return fmt.Errorf("background shell not found: %s", id)
+	}
+	if shell.IsDone() {
+		return fmt.Errorf("%w: %s", ErrJobFinished, id)
+	}
+	shell.setReason(reason)
+	shell.cancel()
+	return awaitKilled(ctx, shell)
+}
+
+// awaitKilled waits for a cancelled shell to report done, bounded by ctx
+// and killWaitTimeout.
+func awaitKilled(ctx context.Context, shell *BackgroundShell) error {
 	timer := time.NewTimer(killWaitTimeout)
 	defer timer.Stop()
 	select {
@@ -243,6 +354,7 @@ func killShells(ctx context.Context, shells map[string]*BackgroundShell) {
 	var wg sync.WaitGroup
 	for _, shell := range shells {
 		wg.Go(func() {
+			shell.setReason(ExitReasonShutdown)
 			shell.cancel()
 			select {
 			case <-shell.done:

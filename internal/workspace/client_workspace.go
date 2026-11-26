@@ -32,6 +32,7 @@ import (
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/server"
 	"github.com/charmbracelet/crush/internal/session"
+	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/charmbracelet/crush/internal/skills"
 	"github.com/charmbracelet/crush/internal/sshaskpass"
 	"github.com/charmbracelet/crush/internal/ui/util"
@@ -948,6 +949,39 @@ func (w *ClientWorkspace) MCPSetServerConfigDisabled(ctx context.Context, name s
 	return err
 }
 
+// JobsList lists the workspace's background jobs; a non-empty sessionID
+// keeps only that session's jobs.
+func (w *ClientWorkspace) JobsList(ctx context.Context, sessionID string) ([]shell.JobInfo, error) {
+	jobs, err := w.client.JobsList(ctx, w.workspaceID(), sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]shell.JobInfo, 0, len(jobs))
+	for _, j := range jobs {
+		out = append(out, j.ToShell())
+	}
+	return out, nil
+}
+
+// JobOutput returns a background job's snapshot and output.
+func (w *ClientWorkspace) JobOutput(ctx context.Context, id string, tailBytes int) (shell.JobOutput, error) {
+	out, err := w.client.JobOutput(ctx, w.workspaceID(), id, tailBytes)
+	if err != nil {
+		return shell.JobOutput{}, err
+	}
+	return out.ToShell(), nil
+}
+
+// JobKill stops a background job on the user's behalf.
+func (w *ClientWorkspace) JobKill(ctx context.Context, id string) error {
+	return w.client.JobKill(ctx, w.workspaceID(), id)
+}
+
+// JobSetNotify turns a background job's exit report on or off.
+func (w *ClientWorkspace) JobSetNotify(ctx context.Context, id string, notify bool) error {
+	return w.client.JobSetNotify(ctx, w.workspaceID(), id, notify)
+}
+
 func (w *ClientWorkspace) SkillsDisabled(ctx context.Context) ([]string, error) {
 	return w.client.SkillsDisabled(ctx, w.workspaceID())
 }
@@ -1406,6 +1440,14 @@ func (w *ClientWorkspace) translateEvent(ev any) tea.Msg {
 			Type:    e.Type,
 			Payload: tools.ToolProgress(e.Payload),
 		}
+	case pubsub.Event[proto.JobEvent]:
+		return pubsub.Event[shell.JobEvent]{
+			Type: e.Type,
+			Payload: shell.JobEvent{
+				Type: shell.JobEventType(e.Payload.Type),
+				Job:  e.Payload.Job.ToShell(),
+			},
+		}
 	case pubsub.Event[proto.LSPEvent]:
 		return pubsub.Event[LSPEvent]{
 			Type: e.Type,
@@ -1746,6 +1788,8 @@ func protoToMessage(m proto.Message) message.Message {
 				Failed: v.Failed,
 				Model:  v.Model,
 			})
+		case proto.JobReport:
+			msg.Parts = append(msg.Parts, message.JobReport(v))
 		}
 	}
 
