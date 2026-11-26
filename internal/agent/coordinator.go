@@ -224,6 +224,10 @@ type coordinator struct {
 	skillKeys   map[string]string
 	skillKeysMu sync.Mutex
 
+	// sessionPrompts holds each session's system prompt snapshot per main
+	// agent, keyed by sessionPromptKey. Guarded by skillKeysMu.
+	sessionPrompts map[string]sessionPrompt
+
 	// promptTexts is every prompt's text, read once at startup.
 	promptTexts map[string]string
 
@@ -451,6 +455,10 @@ func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, report messa
 	if err := c.refreshSkillPrompt(ctx, agent, agentName); err != nil {
 		slog.Error("Failed to rebuild system prompt after skill toggle", "error", err)
 	}
+	systemPrompt, err := c.sessionSystemPrompt(ctx, agent, agentName, sessionID)
+	if err != nil {
+		slog.Error("Failed to build session system prompt", "error", err)
+	}
 
 	model := agent.Model()
 	maxTokens := model.CatwalkCfg.DefaultMaxTokens
@@ -512,6 +520,7 @@ func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, report messa
 			Prompt:            prompt,
 			HostContext:       c.hostContext.Get(),
 			Report:            report,
+			SystemPrompt:      systemPrompt,
 			HiddenUserMessage: message.HiddenUserMessage(ctx),
 			Attachments:       attachments,
 			Model:             model,
@@ -968,8 +977,8 @@ func (c *coordinator) skillOverrideOptions() []prompt.Option {
 }
 
 // skillToggleKey fingerprints everything that decides which skills the
-// system prompt lists, the config's disabled list and the repository
-// overrides, and the personal memory index it shows.
+// system prompt lists: the config's disabled list and the repository
+// overrides.
 func (c *coordinator) skillToggleKey(ctx context.Context) string {
 	var configDisabled []string
 	if opts := c.cfg.Config().Options; opts != nil {
@@ -977,13 +986,13 @@ func (c *coordinator) skillToggleKey(ctx context.Context) string {
 	}
 	repoDisabled, _ := c.sessions.SkillsDisabled(ctx)
 	repoEnabled, _ := c.sessions.SkillsEnabled(ctx)
-	return fmt.Sprint(configDisabled, repoDisabled, repoEnabled, c.memoryKey())
+	return fmt.Sprint(configDisabled, repoDisabled, repoEnabled)
 }
 
-// refreshSkillPrompt rebuilds the agent's system prompt when the skill
-// toggles or the memory index changed since it was last built, so a
-// toggle or a saved memory applies from the next turn. Otherwise the
-// prompt is left alone, keeping the provider's prompt cache warm.
+// refreshSkillPrompt rebuilds the agent's shared system prompt when the
+// skill toggles changed since it was last built, so a toggle applies from
+// the next turn. Otherwise the prompt is left alone, keeping the
+// provider's prompt cache warm.
 func (c *coordinator) refreshSkillPrompt(ctx context.Context, agent SessionAgent, name string) error {
 	p, ok := c.prompts[name]
 	if !ok {

@@ -113,16 +113,6 @@ func (c *coordinator) memoryPromptOption() prompt.Option {
 	})
 }
 
-// memoryKey fingerprints what the memory section of the prompt shows, so
-// a change rebuilds the prompt on the next turn.
-func (c *coordinator) memoryKey() string {
-	store := c.memoryStore()
-	if store == nil {
-		return "off"
-	}
-	return store.Dir() + "|" + store.Fingerprint()
-}
-
 // noteMemorySession records a session the coordinator ran a turn in.
 func (c *coordinator) noteMemorySession(sessionID string) {
 	if sessionID != "" {
@@ -136,7 +126,10 @@ func (c *coordinator) onSummarized(isSubAgent bool) func(string) {
 	if isSubAgent {
 		return nil
 	}
-	return func(sessionID string) { c.extractMemoriesAsync(sessionID, true) }
+	return func(sessionID string) {
+		c.forgetSessionPrompts(sessionID)
+		c.extractMemoriesAsync(sessionID, true)
+	}
 }
 
 // ExtractMemoriesAsync implements MemoryExtractor.

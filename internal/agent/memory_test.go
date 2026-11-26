@@ -8,6 +8,7 @@ import (
 	"charm.land/catwalk/v3/pkg/catwalk"
 	"charm.land/fantasy"
 	"github.com/charmbracelet/crush/internal/agent/notify"
+	"github.com/charmbracelet/crush/internal/agent/prompt"
 	"github.com/charmbracelet/crush/internal/agent/tools"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/memory"
@@ -365,15 +366,45 @@ func TestMemoryIndexInMainPrompts(t *testing.T) {
 	require.NotContains(t, memoryPrompt(t, c, "coder"), "<memory>")
 }
 
-func TestMemoryKeyChangesOnWrite(t *testing.T) {
-	c, _ := newOverrideTestCoordinator(t)
-	c.cfg.Config().Options.Memory = &config.MemoryOptions{Directory: t.TempDir()}
-	before := c.memoryKey()
-	_, _, err := c.memoryStore().Write(memory.Memory{Name: "a-fact", Description: "d", Type: memory.TypeProject, Body: "b"})
-	require.NoError(t, err)
-	require.NotEqual(t, before, c.memoryKey())
+func TestSessionPromptKeepsMemorySnapshot(t *testing.T) {
+	t.Parallel()
 
-	off := false
-	c.cfg.Config().Options.Memory.Enabled = &off
-	require.Equal(t, "off", c.memoryKey())
+	c := newGateTestCoordinator(t, true)
+	require.NoError(t, c.readyWg.Wait())
+	c.cfg.Config().Options.Memory = &config.MemoryOptions{Directory: t.TempDir()}
+	p, err := loadPrompt(c.cfg, "coder", append(c.skillOverrideOptions(), c.memoryPromptOption())...)
+	require.NoError(t, err)
+	c.prompts = map[string]*prompt.Prompt{config.AgentCoder: p}
+	agent := c.mainAgent
+
+	first, err := c.sessionSystemPrompt(t.Context(), agent, config.AgentCoder, "s1")
+	require.NoError(t, err)
+	require.Contains(t, first, "<memory>")
+
+	_, _, err = c.memoryStore().Write(memory.Memory{Name: "a-fact", Description: "d", Type: memory.TypeProject, Body: "b"})
+	require.NoError(t, err)
+
+	// The same session keeps its snapshot, so the prompt cache stays warm.
+	again, err := c.sessionSystemPrompt(t.Context(), agent, config.AgentCoder, "s1")
+	require.NoError(t, err)
+	require.Equal(t, first, again)
+	require.NotContains(t, again, "a-fact")
+
+	// A new session sees the saved memory.
+	other, err := c.sessionSystemPrompt(t.Context(), agent, config.AgentCoder, "s2")
+	require.NoError(t, err)
+	require.Contains(t, other, "a-fact")
+
+	// Summarizing refreshes the session's snapshot.
+	c.forgetSessionPrompts("s1")
+	refreshed, err := c.sessionSystemPrompt(t.Context(), agent, config.AgentCoder, "s1")
+	require.NoError(t, err)
+	require.Contains(t, refreshed, "a-fact")
+
+	// A skill toggle rebuilds the snapshot as before.
+	require.NoError(t, c.sessions.SetSkillDisabled(t.Context(), "crush-config", true, false))
+	toggled, err := c.sessionSystemPrompt(t.Context(), agent, config.AgentCoder, "s2")
+	require.NoError(t, err)
+	require.NotEqual(t, other, toggled)
+	require.NotContains(t, toggled, "<name>crush-config</name>")
 }

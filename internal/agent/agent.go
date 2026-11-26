@@ -97,6 +97,11 @@ type SessionAgentCall struct {
 	// where the model reads it. Prompt is still what the model reads for
 	// it.
 	Report message.Report
+	// SystemPrompt, when set, replaces the agent's shared system prompt
+	// for this call. The coordinator passes each session's own snapshot so
+	// the prompt stays byte-identical across turns and the provider's
+	// prompt cache keeps hitting.
+	SystemPrompt string
 	// Model is the large model the options below were built for. Run pins
 	// an unset one to the current model on entry.
 	Model            Model
@@ -933,7 +938,10 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		// A model that sees images has no use for a vision model.
 		agentTools = withoutTool(agentTools, tools.DescribeImageToolName)
 	}
-	systemPrompt := a.systemPrompt.Get()
+	systemPrompt := call.SystemPrompt
+	if systemPrompt == "" {
+		systemPrompt = a.systemPrompt.Get()
+	}
 	promptPrefix := a.systemPromptPrefix.Get()
 	var instructions strings.Builder
 
