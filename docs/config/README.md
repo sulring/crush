@@ -531,6 +531,8 @@ Boolean Keys:
                                  Crush dialog instead of an external
                                  pinentry program; never modifies GPG or
                                  git configuration (default true)
+  subagent-context-files         include context files such as AGENTS.md
+                                 in subagent prompts (default true)
   metrics                        send anonymous usage metrics
   auto-summarize                 automatically summarize long conversations
   provider-auto-update           update the provider catalog automatically

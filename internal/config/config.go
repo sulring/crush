@@ -563,6 +563,7 @@ func (Attribution) JSONSchemaExtend(schema *jsonschema.Schema) {
 
 type Options struct {
 	ContextPaths         []string    `json:"context_paths,omitempty" jsonschema:"description=Paths to files containing context information for the AI,example=.cursorrules,example=CRUSH.md"`
+	SubagentContextFiles *bool       `json:"subagent_context_files,omitempty" jsonschema:"description=Include project and global context files (such as AGENTS.md) in subagent system prompts so subagents follow project conventions,default=true"`
 	GlobalContextPaths   []string    `json:"global_context_paths,omitempty" jsonschema:"description=Paths to files containing global context information for the AI,default=~/.config/crush/CRUSH.md,default=~/.config/AGENTS.md"`
 	SkillsPaths          []string    `json:"skills_paths,omitempty" jsonschema:"description=Paths to directories containing Agent Skills (folders with SKILL.md files),example=~/.config/crush/skills,example=./skills"`
 	TUI                  *TUIOptions `json:"tui,omitempty" jsonschema:"description=Terminal user interface options"`
@@ -681,6 +682,16 @@ func (o *Options) GetPinentryIntegrated() bool {
 		return true
 	}
 	return *o.PinentryIntegrated
+}
+
+// GetSubagentContextFiles reports whether subagent system prompts include
+// the project and global context files. Enabled by default, so subagents
+// follow the same conventions as the main agent.
+func (o *Options) GetSubagentContextFiles() bool {
+	if o == nil || o.SubagentContextFiles == nil {
+		return true
+	}
+	return *o.SubagentContextFiles
 }
 
 // GetPinentryCacheTimeout returns how long an entered GPG passphrase may

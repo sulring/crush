@@ -566,6 +566,11 @@
           "type": "array",
           "description": "Paths to files containing context information for the AI"
         },
+        "subagent_context_files": {
+          "type": "boolean",
+          "description": "Include project and global context files (such as AGENTS.md) in subagent system prompts so subagents follow project conventions",
+          "default": true
+        },
         "global_context_paths": {
           "items": {
             "type": "string"
