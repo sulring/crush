@@ -14,6 +14,15 @@ Common shell builtins and core utils available on Windows.
 5. Output Processing: Truncate if exceeds {{ .MaxOutputLength }} characters. The truncation marker names a file holding the complete output - read it with the view tool when the omitted middle matters
 6. Return Result: Include errors, metadata with <cwd></cwd> tags
 </execution_steps>
+{{- if .Sandbox }}
+
+<sandbox>
+Commands run in a sandbox. The filesystem is read-only except for: {{ .Sandbox.WritablePaths }}. Writes anywhere else fail with "Read-only file system"; do not retry them or work around the sandbox - tell the user what needs writing and why.
+{{- if not .Sandbox.Network }}
+Network access is blocked: downloads, package installs and API calls fail. Ask the user to run them, or to allow network in the sandbox settings.
+{{- end }}
+</sandbox>
+{{- end }}
 
 <usage_notes>
 - Command required, working_dir optional (defaults to current directory)

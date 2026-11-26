@@ -595,6 +595,7 @@ type Options struct {
 	Prompts              PromptPaths          `json:"prompts,omitempty" jsonschema:"description=Files that replace Crush's built-in prompts\\, keyed by prompt name. A replacement is used verbatim\\, so anything the built-in template injected (skills\\, context files\\, LSP status) is lost unless the replacement asks for it too."`
 	Experimental         *ExperimentalOptions `json:"experimental,omitempty" jsonschema:"description=Experimental features. They are unfinished and may change or be removed in any release."`
 	Coreutils            CoreutilsMode        `json:"coreutils,omitempty" jsonschema:"description=How core utilities run in Crush shells.,enum=turtle,enum=system,enum=auto,enum=off,default=auto"`
+	Sandbox              *SandboxOptions      `json:"sandbox,omitempty" jsonschema:"description=Opt-in bubblewrap sandbox for commands the agent runs (Linux only)."`
 }
 
 // CoreutilsMode is the shell package's coreutils mode, aliased so configs

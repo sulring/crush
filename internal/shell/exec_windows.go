@@ -24,6 +24,7 @@ func killGroupOnCancel(cmd *exec.Cmd) {
 }
 
 // processGroupExecHandler returns interp.DefaultExecHandler on Windows.
-func processGroupExecHandler(killTimeout time.Duration) interp.ExecHandlerFunc {
+// There is no sandbox on Windows; [NewSandbox] never returns one.
+func processGroupExecHandler(killTimeout time.Duration, _ *Sandbox) interp.ExecHandlerFunc {
 	return interp.DefaultExecHandler(killTimeout)
 }

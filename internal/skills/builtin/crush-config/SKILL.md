@@ -214,6 +214,12 @@ option reset <list-key>    # clear a list option back to empty
   10) are in seconds. The env vars `CRUSH_CLIENT_SERVER`,
   `CRUSH_SERVER_READY_TIMEOUT`, `CRUSH_SERVER_IDLE_TIMEOUT`, and
   `CRUSH_SERVER_DETACH_GRACE` take priority when set.
+- **Sandbox** (JSON only, Linux, needs `bwrap`): `options.sandbox` with
+  `enabled` (default `false`), `network` (default `true`), `writable_paths`
+  and `read_only_paths` runs the agent's commands in a bubblewrap sandbox
+  that can only write to the project, `/tmp`, common caches and the listed
+  paths. File-tool writes outside it always prompt, even in yolo mode.
+  Takes effect on restart; `crush_info` shows whether it is active.
 - **List keys** (singular, one value per call, repeatable): `context-path`,
   `global-context-path`, `skill-path`, `disable-skill`. Use `option reset <key>`
   to wipe inherited values (e.g. after `source`).

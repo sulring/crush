@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/permission"
+	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/charmbracelet/crush/internal/skills"
 )
 
@@ -29,12 +30,16 @@ func NewCrushInfoTool(
 	allSkills []*skills.Skill,
 	activeSkills []*skills.Skill,
 	skillTracker *skills.Tracker,
+	sandbox *shell.Sandbox,
 ) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		CrushInfoToolName,
 		crushInfoDescription,
 		func(ctx context.Context, _ CrushInfoParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			return fantasy.NewTextResponse(buildCrushInfo(cfg, lspManager, allSkills, activeSkills, skillTracker)), nil
+			var b strings.Builder
+			b.WriteString(buildCrushInfo(cfg, lspManager, allSkills, activeSkills, skillTracker))
+			writeSandbox(&b, cfg.Config().Options.Sandbox, sandbox)
+			return fantasy.NewTextResponse(b.String()), nil
 		},
 	)
 }
@@ -508,4 +513,25 @@ func lspStateString(state lsp.ServerState) string {
 	default:
 		return "unknown"
 	}
+}
+
+// writeSandbox reports whether commands run in the bubblewrap sandbox. It
+// distinguishes a sandbox that is configured but unavailable, since then
+// commands run unsandboxed despite the configuration.
+func writeSandbox(b *strings.Builder, opts *config.SandboxOptions, sandbox *shell.Sandbox) {
+	b.WriteString("[sandbox]\n")
+	switch {
+	case sandbox != nil:
+		b.WriteString("state = active\n")
+		fmt.Fprintf(b, "network = %v\n", sandbox.Network())
+		fmt.Fprintf(b, "writable_paths = %s\n", strings.Join(sandbox.WritablePaths(), ", "))
+		if ro := sandbox.ReadOnlyPaths(); len(ro) > 0 {
+			fmt.Fprintf(b, "read_only_paths = %s\n", strings.Join(ro, ", "))
+		}
+	case opts.IsEnabled():
+		b.WriteString("state = unavailable (enabled in config, commands run unsandboxed; see crush_logs)\n")
+	default:
+		b.WriteString("state = disabled\n")
+	}
+	b.WriteString("\n")
 }

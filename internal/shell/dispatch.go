@@ -42,15 +42,15 @@ const probeWindow = 128
 // Non-path-prefixed argv[0] and empty args are passed straight through; this
 // handler is a no-op for ordinary commands like `echo` or `jq`.
 //
-// blockFuncs is the block list. It gates the interpreter a shebang script
-// names, and is passed to the nested runner built for the shell-source case
-// so deny rules apply recursively to commands an in-process script invokes.
-// coreutils is likewise passed to the nested runner so the script's core
-// utilities resolve the same way its parent's do. Neither can reach inside
+// cfg.blockFuncs is the block list. It gates the interpreter a shebang
+// script names, and cfg as a whole is passed to the nested runner built for
+// the shell-source case so deny rules apply recursively to commands an
+// in-process script invokes, and the script's core utilities and sandbox
+// match its parent's. A shebang interpreter runs inside cfg.sandbox. Neither can reach inside
 // a child process: once a shebang script is handed to an external
 // interpreter, whatever that interpreter goes on to run is beyond this
 // handler's view.
-func scriptDispatchHandler(blockFuncs []BlockFunc, coreutils CoreutilsMode) execMiddleware {
+func scriptDispatchHandler(cfg execConfig) execMiddleware {
 	return func(next interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 		return func(ctx context.Context, args []string) error {
 			if len(args) == 0 || !isPathPrefixed(args[0]) {
@@ -68,11 +68,11 @@ func scriptDispatchHandler(blockFuncs []BlockFunc, coreutils CoreutilsMode) exec
 
 			switch {
 			case hasShebang(probe):
-				return dispatchShebang(ctx, scriptPath, probe, args, blockFuncs)
+				return dispatchShebang(ctx, scriptPath, probe, args, cfg.blockFuncs, cfg.sandbox)
 			case isBinary(probe):
 				return next(ctx, args)
 			default:
-				return runShellSource(ctx, scriptPath, args, blockFuncs, coreutils)
+				return runShellSource(ctx, scriptPath, args, cfg)
 			}
 		}
 	}
@@ -176,7 +176,7 @@ func isBinary(probe []byte) bool {
 // interpreter via os/exec, inheriting the parent runner's cwd, env, and
 // stdio. Returns interp.ExitStatus on non-zero interpreter exit so the
 // parent interpreter sees it as a normal non-zero status.
-func dispatchShebang(ctx context.Context, scriptPath string, probe []byte, args []string, blockFuncs []BlockFunc) error {
+func dispatchShebang(ctx context.Context, scriptPath string, probe []byte, args []string, blockFuncs []BlockFunc, sandbox *Sandbox) error {
 	sb, err := parseShebang(probe)
 	if err != nil {
 		hc := interp.HandlerCtx(ctx)
@@ -211,6 +211,11 @@ func dispatchShebang(ctx context.Context, scriptPath string, probe []byte, args 
 
 	cmd := exec.CommandContext(ctx, interpreter, cmdArgs...)
 	hc := interp.HandlerCtx(ctx)
+	if sandbox != nil {
+		// The interpreter path was resolved on the host and stays valid
+		// inside the sandbox, which sees the same filesystem.
+		cmd.Path, cmd.Args = sandbox.command(hc.Dir, cmd.Args)
+	}
 	cmd.Dir = hc.Dir
 	cmd.Env = execEnvList(hc.Env)
 	cmd.Stdin = hc.Stdin
@@ -393,14 +398,14 @@ func parseEnvShebang(rest string) (*shebang, error) {
 // in-process via a nested interp.Runner. It reuses the parent runner's cwd,
 // env, and stdio, and rebuilds the Crush handler stack so builtins and the
 // dispatch handler itself remain available to anything the script invokes.
-// The coreutils mode is inherited so the script resolves core utilities the
-// same way its parent does. Positional parameters ($1, $2, …) come from
-// args[1:].
+// The coreutils mode and sandbox are inherited so the script resolves core
+// utilities and runs commands the same way its parent does. Positional
+// parameters ($1, $2, …) come from args[1:].
 //
 // This is the only branch that reads the full file; probeFile keeps its
 // read to probeWindow bytes so the binary/shebang paths never touch more
 // than 128 bytes of I/O.
-func runShellSource(ctx context.Context, path string, args []string, blockFuncs []BlockFunc, coreutils CoreutilsMode) error {
+func runShellSource(ctx context.Context, path string, args []string, cfg execConfig) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -418,8 +423,8 @@ func runShellSource(ctx context.Context, path string, args []string, blockFuncs 
 		interp.Interactive(false),
 		interp.Env(hc.Env),
 		interp.Dir(hc.Dir),
-		execHandlerOption(blockFuncs, coreutils),
 	}
+	opts = append(opts, handlerOptions(cfg)...)
 	if len(args) > 1 {
 		// Params with a leading "--" avoids any of args[1:] being
 		// misinterpreted as set-options (e.g. a user passing "-e" as

@@ -57,7 +57,11 @@ func killGroupOnCancel(cmd *exec.Cmd) {
 // The implementation mirrors interp.DefaultExecHandler with two additions:
 // isolateProcess(&cmd) after construction, and negative-PID signal targeting
 // in the cancellation callback so the entire child process group is killed.
-func processGroupExecHandler(killTimeout time.Duration) interp.ExecHandlerFunc {
+//
+// A non-nil sandbox runs the program under bubblewrap. bwrap leads the
+// process group and the sandboxed program stays in it, so signalling the
+// group still reaches the program and everything it started.
+func processGroupExecHandler(killTimeout time.Duration, sandbox *Sandbox) interp.ExecHandlerFunc {
 	return func(ctx context.Context, args []string) error {
 		hc := interp.HandlerCtx(ctx)
 		path, err := interp.LookPathDir(hc.Dir, hc.Env, args[0])
@@ -74,6 +78,9 @@ func processGroupExecHandler(killTimeout time.Duration) interp.ExecHandlerFunc {
 			Stdin:  hc.Stdin,
 			Stdout: hc.Stdout,
 			Stderr: hc.Stderr,
+		}
+		if sandbox != nil {
+			cmd.Path, cmd.Args = sandbox.command(hc.Dir, append([]string{path}, args[1:]...))
 		}
 		isolateProcess(&cmd)
 
@@ -101,10 +108,9 @@ func processGroupExecHandler(killTimeout time.Duration) interp.ExecHandlerFunc {
 				defer timer.Stop()
 				select {
 				case <-leaderDone:
-					if syscall.Kill(group, 0) == syscall.ESRCH {
+					if waitGroupExit(group, timer.C) {
 						return
 					}
-					<-timer.C
 				case <-timer.C:
 				}
 				_ = syscall.Kill(group, syscall.SIGKILL)
@@ -120,6 +126,27 @@ func processGroupExecHandler(killTimeout time.Duration) interp.ExecHandlerFunc {
 		}
 
 		return exitStatusFromError(ctx, hc.Stderr, err)
+	}
+}
+
+// waitGroupExit polls until no process is left in group, reporting true,
+// or until deadline fires, reporting false. Polling rather than probing
+// once matters when the leader exits first and its descendants a moment
+// later, as with bubblewrap, whose sandboxed children are killed when it
+// dies but linger briefly as zombies: a single probe would see them and
+// hold the shell for the whole kill timeout.
+func waitGroupExit(group int, deadline <-chan time.Time) bool {
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if syscall.Kill(group, 0) == syscall.ESRCH {
+			return true
+		}
+		select {
+		case <-deadline:
+			return false
+		case <-tick.C:
+		}
 	}
 }
 

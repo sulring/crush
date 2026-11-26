@@ -45,6 +45,7 @@ import (
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/session"
+	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/charmbracelet/crush/internal/skills"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
@@ -157,6 +158,9 @@ type coordinator struct {
 	toolProgress pubsub.Publisher[tools.ToolProgress]
 	interactive  bool
 	shellOwner   any
+	// sandbox runs the agent's commands in bubblewrap; nil when the
+	// sandbox is off or unavailable. It is resolved once at startup.
+	sandbox *shell.Sandbox
 
 	// agentMu guards mainAgent and mainAgentName: SetMainAgent runs on
 	// HTTP handler goroutines while runs, cancels, and probes read the
@@ -287,6 +291,7 @@ func NewCoordinator(ctx context.Context, opts CoordinatorOptions) (Coordinator, 
 		dispatched:      csync.NewMap[string, *dispatchedAgent](),
 		backgroundAfter: subAgentBackgroundAfter,
 	}
+	c.sandbox = resolveSandbox(c.cfg)
 
 	agentCfg, ok := opts.Config.Config().Agents[config.AgentCoder]
 	if !ok {
@@ -1139,17 +1144,20 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	}
 
 	logFile := filepath.Join(c.cfg.Config().Options.DataDirectory, "logs", "crush.log")
+	// File tools write from Crush's own process, outside the sandbox, so
+	// writes that leave it are always put to the user.
+	writePerms := tools.SandboxPermissions(c.permissions, c.sandbox)
 
 	allTools = append(
 		allTools,
-		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Options.DataDirectory, c.cfg.Config().Options.Attribution, modelID, c.cfg.Config().Options.GetMaxBackgroundJobs(), c.cfg.Config().Options.GetCoreutils(), c.cfg.Config().Permissions, c.shellOwner, c.toolProgress),
-		tools.NewCrushInfoTool(c.cfg, c.lspManager, c.allSkills, c.activeSkills, c.skillTracker),
+		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Options.DataDirectory, c.cfg.Config().Options.Attribution, modelID, c.cfg.Config().Options.GetMaxBackgroundJobs(), c.cfg.Config().Options.GetCoreutils(), c.sandbox, c.cfg.Config().Permissions, c.shellOwner, c.toolProgress),
+		tools.NewCrushInfoTool(c.cfg, c.lspManager, c.allSkills, c.activeSkills, c.skillTracker, c.sandbox),
 		tools.NewCrushLogsTool(logFile),
 		tools.NewJobOutputTool(c.cfg.Config().Options.DataDirectory, c.toolProgress),
 		tools.NewJobKillTool(),
-		tools.NewDownloadTool(c.permissions, c.cfg.WorkingDir(), nil),
-		tools.NewEditTool(c.lspManager, c.permissions, c.history, c.filetracker, c.cfg.WorkingDir()),
-		tools.NewMultiEditTool(c.lspManager, c.permissions, c.history, c.filetracker, c.cfg.WorkingDir()),
+		tools.NewDownloadTool(writePerms, c.cfg.WorkingDir(), nil),
+		tools.NewEditTool(c.lspManager, writePerms, c.history, c.filetracker, c.cfg.WorkingDir()),
+		tools.NewMultiEditTool(c.lspManager, writePerms, c.history, c.filetracker, c.cfg.WorkingDir()),
 		tools.NewFetchTool(c.permissions, c.cfg.WorkingDir(), nil),
 		tools.NewGlobTool(c.cfg.WorkingDir(), c.cfg.Config().Tools.Glob),
 		tools.NewGrepTool(c.cfg.WorkingDir(), c.cfg.Config().Tools.Grep),
@@ -1157,7 +1165,7 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 		tools.NewSourcegraphTool(nil),
 		tools.NewTodosTool(c.sessions),
 		tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, c.skillTracker, c.cfg.WorkingDir(), c.cfg.Config().Options.SkillsPaths...),
-		tools.NewWriteTool(c.lspManager, c.permissions, c.history, c.filetracker, c.cfg.WorkingDir()),
+		tools.NewWriteTool(c.lspManager, writePerms, c.history, c.filetracker, c.cfg.WorkingDir()),
 	)
 
 	// Interactive-only, and never given to subagents; effectiveToolNames
@@ -2217,4 +2225,21 @@ func logDiscoveryStats(
 		"prompt_tok_est", skills.ApproxTokenCount(xml),
 		"active_names", activeNames,
 	)
+}
+
+// resolveSandbox builds the command sandbox from the configuration. When
+// the sandbox is enabled but cannot run here it logs a warning and returns
+// nil, so commands run unsandboxed; the CLI tells the user at startup.
+func resolveSandbox(cfg *config.ConfigStore) *shell.Sandbox {
+	sandbox, err := cfg.Config().Options.Sandbox.NewSandbox(cfg.WorkingDir())
+	if err != nil {
+		slog.Warn("Sandbox is enabled but unavailable; commands run unsandboxed", "error", err)
+		return nil
+	}
+	if sandbox != nil {
+		slog.Info("Commands run in a bubblewrap sandbox",
+			"network", sandbox.Network(),
+			"writable_paths", sandbox.WritablePaths())
+	}
+	return sandbox
 }

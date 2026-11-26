@@ -67,8 +67,8 @@ func GetBackgroundShellManager() *BackgroundShellManager {
 // unless maxJobs jobs are already running. The shell is tagged with owner, a
 // comparable value identifying who started it, so that
 // [BackgroundShellManager.KillOwned] can stop it with that owner's other
-// shells.
-func (m *BackgroundShellManager) Start(ctx context.Context, owner any, workingDir string, blockFuncs []BlockFunc, coreutils CoreutilsMode, command, description string, maxJobs int) (*BackgroundShell, error) {
+// shells. A non-nil sandbox runs the command's programs in bubblewrap.
+func (m *BackgroundShellManager) Start(ctx context.Context, owner any, workingDir string, blockFuncs []BlockFunc, coreutils CoreutilsMode, sandbox *Sandbox, command, description string, maxJobs int) (*BackgroundShell, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -82,6 +82,7 @@ func (m *BackgroundShellManager) Start(ctx context.Context, owner any, workingDi
 		WorkingDir: workingDir,
 		BlockFuncs: blockFuncs,
 		Coreutils:  coreutils,
+		Sandbox:    sandbox,
 	})
 
 	shellCtx, cancel := context.WithCancel(ctx)

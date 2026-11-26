@@ -38,6 +38,7 @@ import (
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/server"
 	"github.com/charmbracelet/crush/internal/session"
+	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/charmbracelet/crush/internal/skills"
 	"github.com/charmbracelet/crush/internal/ui/common"
 	"github.com/charmbracelet/crush/internal/ui/exitbanner"
@@ -476,6 +477,7 @@ func setupLocalWorkspace(cmd *cobra.Command, store *config.ConfigStore) (workspa
 	} else if yoloCount == 1 {
 		store.Overrides().PermissionMode = permission.PermissionModeYolo
 	}
+	warnSandbox(os.Stderr, cfg.Options)
 
 	if err := os.MkdirAll(cfg.Options.DataDirectory, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("failed to create data directory: %q %w", cfg.Options.DataDirectory, err)
@@ -640,6 +642,9 @@ func connectToServer(cmd *cobra.Command) (*client.Client, *proto.Workspace, func
 		return nil, nil, nil, err
 	}
 	warnPermissionMode(os.Stderr, wsPermMode, ws.PermissionMode)
+	if ws.Config != nil {
+		warnSandbox(os.Stderr, ws.Config.Options)
+	}
 
 	if shouldEnableMetrics(ws.Config) {
 		event.Init()
@@ -674,6 +679,17 @@ func sayGoodbye(c *client.Client, workspaceID string) {
 	defer cancel()
 	if err := c.RetireClient(ctx); err != nil {
 		_ = c.DeleteWorkspace(ctx, workspaceID)
+	}
+}
+
+// warnSandbox tells the user when the sandbox is enabled in the
+// configuration but cannot run here, so commands will run unsandboxed.
+func warnSandbox(w io.Writer, opts *config.Options) {
+	if opts == nil || !opts.Sandbox.IsEnabled() {
+		return
+	}
+	if err := shell.CheckSandbox(); err != nil {
+		fmt.Fprintf(w, "Warning: the sandbox is enabled but cannot run (%v). Commands will run unsandboxed.\n", err)
 	}
 }
 
