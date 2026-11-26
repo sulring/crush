@@ -38,6 +38,7 @@ const (
 	PayloadTypeSSHNotification        PayloadType = "ssh_prompt_notification"
 	PayloadTypePermissionModeChanged  PayloadType = "permission_mode_changed"
 	PayloadTypeToolProgress           PayloadType = "tool_progress"
+	PayloadTypeJobEvent               PayloadType = "job_event"
 )
 
 // Payload wraps a discriminated JSON payload with a type tag.

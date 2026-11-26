@@ -177,7 +177,39 @@ func (m *Message) HasShellCommand() bool {
 
 // IsPrompt reports whether the message is something the user typed.
 func (m *Message) IsPrompt() bool {
-	return m.Role == User && !m.HasShellCommand() && len(m.SubAgentReports()) == 0
+	return m.Role == User && !m.HasShellCommand() && !m.HasReport()
+}
+
+// Report is a content part that reaches the model as a block of prompt
+// text rather than as something the user typed, such as a subagent's
+// result or a background job's exit report. Both are delivered through the
+// agent's prompt queue and stored as their own part so the UI can render
+// them distinctly.
+type Report interface {
+	ContentPart
+	// PromptText is the report as the model reads it.
+	PromptText() string
+}
+
+// HasReport reports whether the message carries any [Report] part.
+func (m *Message) HasReport() bool {
+	for _, part := range m.Parts {
+		if _, ok := part.(Report); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Reports returns every [Report] part of the message, in order.
+func (m *Message) Reports() []Report {
+	var reports []Report
+	for _, part := range m.Parts {
+		if r, ok := part.(Report); ok {
+			reports = append(reports, r)
+		}
+	}
+	return reports
 }
 
 // ShellCommands returns all ShellCommand parts from the message.
@@ -226,6 +258,105 @@ func ParseSubAgentReportPrompt(prompt string) (SubAgentReport, bool) {
 		return SubAgentReport{}, false
 	}
 	return SubAgentReport{Label: label, Output: strings.TrimSuffix(output, suffix)}, true
+}
+
+// JobReport tells the agent that a background job it started has exited.
+type JobReport struct {
+	JobID       string `json:"job_id"`
+	Command     string `json:"command"`
+	Description string `json:"description,omitempty"`
+	ExitCode    int    `json:"exit_code"`
+	// Reason is why the job stopped (see shell.ExitReason).
+	Reason   string        `json:"reason"`
+	Duration time.Duration `json:"duration"`
+	// OutputTail is the end of the job's combined output.
+	OutputTail string `json:"output_tail,omitempty"`
+	// OutputPath points at the full output when OutputTail is cut short.
+	OutputPath string `json:"output_path,omitempty"`
+}
+
+func (JobReport) isPart() {}
+
+// Failed reports whether the job did not finish cleanly.
+func (r JobReport) Failed() bool {
+	return r.ExitCode != 0 || r.Reason != "exited"
+}
+
+const (
+	jobReportPrefix = "<background-job-report "
+	jobReportSuffix = "\n</background-job-report>"
+)
+
+// PromptText is the report as the model reads it.
+func (r JobReport) PromptText() string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%sid=%q status=%q exit_code=\"%d\" duration=%q>\n",
+		jobReportPrefix, r.JobID, r.Reason, r.ExitCode, r.Duration.Round(time.Second).String())
+	fmt.Fprintf(&sb, "command: %s\n", r.Command)
+	if r.Description != "" {
+		fmt.Fprintf(&sb, "description: %s\n", r.Description)
+	}
+	if r.OutputTail == "" {
+		sb.WriteString("output: (none)")
+	} else {
+		sb.WriteString("output (tail):\n")
+		sb.WriteString(r.OutputTail)
+	}
+	if r.OutputPath != "" {
+		fmt.Fprintf(&sb, "\nfull output: %s", r.OutputPath)
+	}
+	sb.WriteString(jobReportSuffix)
+	return sb.String()
+}
+
+// ParseJobReportPrompt recovers the header of a job report from its
+// PromptText, for places such as the prompt queue that only carry the
+// text. Only JobID, Reason, ExitCode and Command are filled in.
+func ParseJobReportPrompt(prompt string) (JobReport, bool) {
+	rest, ok := strings.CutPrefix(prompt, jobReportPrefix)
+	if !ok || !strings.HasSuffix(rest, jobReportSuffix) {
+		return JobReport{}, false
+	}
+	header, body, ok := strings.Cut(rest, ">\n")
+	if !ok {
+		return JobReport{}, false
+	}
+	var r JobReport
+	for header != "" {
+		key, after, ok := strings.Cut(header, "=")
+		if !ok {
+			break
+		}
+		quoted, err := strconv.QuotedPrefix(after)
+		if err != nil {
+			return JobReport{}, false
+		}
+		value, _ := strconv.Unquote(quoted)
+		switch strings.TrimSpace(key) {
+		case "id":
+			r.JobID = value
+		case "status":
+			r.Reason = value
+		case "exit_code":
+			r.ExitCode, _ = strconv.Atoi(value)
+		}
+		header = strings.TrimSpace(after[len(quoted):])
+	}
+	if line, _, _ := strings.Cut(body, "\n"); strings.HasPrefix(line, "command: ") {
+		r.Command = strings.TrimPrefix(line, "command: ")
+	}
+	return r, r.JobID != ""
+}
+
+// JobReports returns all JobReport parts from the message.
+func (m *Message) JobReports() []JobReport {
+	var reports []JobReport
+	for _, part := range m.Parts {
+		if r, ok := part.(JobReport); ok {
+			reports = append(reports, r)
+		}
+	}
+	return reports
 }
 
 // HasSubAgentReport reports whether the message contains any SubAgentReport parts.
@@ -650,7 +781,7 @@ func (m *Message) ToAIMessage() []fantasy.Message {
 		// Include subagent reports as context for the agent. The part
 		// carries the label and body separately so the UI can render
 		// them; the model sees them as one tagged block.
-		for _, r := range m.SubAgentReports() {
+		for _, r := range m.Reports() {
 			reportText := r.PromptText()
 			if text != "" {
 				text += "\n\n" + reportText

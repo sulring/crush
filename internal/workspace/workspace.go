@@ -22,6 +22,7 @@ import (
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/session"
+	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/charmbracelet/crush/internal/skills"
 )
 
@@ -294,6 +295,12 @@ type Workspace interface {
 	SkillSetDisabled(ctx context.Context, name string, disabled bool) error
 	SkillsEnabled(ctx context.Context) ([]string, error)
 	SkillSetConfigDisabled(ctx context.Context, name string, disabled bool) error
+
+	// Background jobs
+	JobsList(ctx context.Context, sessionID string) ([]shell.JobInfo, error)
+	JobOutput(ctx context.Context, id string, tailBytes int) (shell.JobOutput, error)
+	JobKill(ctx context.Context, id string) error
+	JobSetNotify(ctx context.Context, id string, notify bool) error
 
 	// Events
 	Subscribe(program *tea.Program)

@@ -48,6 +48,7 @@ import (
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/session"
+	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/charmbracelet/crush/internal/skills"
 	"github.com/charmbracelet/crush/internal/sshaskpass"
 	"github.com/charmbracelet/crush/internal/ui/attachments"
@@ -410,6 +411,10 @@ type UI struct {
 	// skillsDisabledOverrides mirrors the repository-scoped disabled set
 	// so the sidebar can filter without blocking on workspace calls.
 	skillsDisabledOverrides map[string]bool
+
+	// jobs mirrors the workspace's background jobs, refreshed on job
+	// events, for the sidebar and the jobs dialog.
+	jobs []shell.JobInfo
 	// skillsEnabledOverrides mirrors the repository-scoped enabled set
 	// (config-disabled skills re-enabled for this repository).
 	skillsEnabledOverrides map[string]bool
@@ -1216,6 +1221,16 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case pubsub.Event[skills.Event]:
 		m.skillStates = msg.Payload.States
+	case pubsub.Event[shell.JobEvent]:
+		cmds = append(cmds, m.refreshJobs())
+	case jobsLoadedMsg:
+		m.applyJobs(msg)
+	case jobOutputLoadedMsg:
+		m.applyJobOutput(msg)
+	case jobsTickMsg:
+		if cmd := m.jobsTick(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	case pubsub.Event[agenttools.ToolProgress]:
 		if m.session == nil {
 			break
@@ -2080,8 +2095,8 @@ func (m *UI) appendSessionMessage(msg message.Message) tea.Cmd {
 		// the user speaking, so it does not move the last-user mark. It
 		// does end the dispatch item's spinner, since the report landing
 		// is the only signal that the subagent finished.
-		if reports := msg.SubAgentReports(); len(reports) > 0 {
-			for _, report := range reports {
+		if msg.HasReport() {
+			for _, report := range msg.SubAgentReports() {
 				m.markDispatchReported(report.Label)
 			}
 		} else {
@@ -2738,6 +2753,12 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		cmds = append(cmds, m.disableDockerMCP)
 	case dialog.ActionToggleMCP:
 		cmds = append(cmds, m.applyMCPToggle(msg))
+	case dialog.ActionJobViewOutput:
+		cmds = append(cmds, m.loadJobOutput(msg.ID))
+	case dialog.ActionJobKill:
+		cmds = append(cmds, m.killJob(msg.ID))
+	case dialog.ActionJobSetNotify:
+		cmds = append(cmds, m.setJobNotify(msg.ID, msg.Notify))
 	case dialog.ActionToggleSkill:
 		// Sequence apply then refresh: the refresh must read the
 		// overrides after the toggle commits, or the dialog shows stale
@@ -3346,6 +3367,11 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			return true
 		case key.Matches(msg, m.keyMap.Sessions):
 			if cmd := m.openSessionsDialog(); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+			return true
+		case key.Matches(msg, m.keyMap.Jobs):
+			if cmd := m.openJobsDialog(); cmd != nil {
 				cmds = append(cmds, cmd)
 			}
 			return true
@@ -5990,6 +6016,10 @@ func (m *UI) openDialog(id string) tea.Cmd {
 		}
 	case dialog.SkillsTogglesID:
 		if cmd := m.openSkillsTogglesDialog(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	case dialog.JobsID:
+		if cmd := m.openJobsDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
 	case dialog.FilePickerID:

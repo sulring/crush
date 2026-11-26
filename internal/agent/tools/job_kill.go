@@ -26,7 +26,9 @@ type JobKillResponseMetadata struct {
 	Description string `json:"description"`
 }
 
-func NewJobKillTool() fantasy.AgentTool {
+// NewJobKillTool returns the job_kill tool. jobs, when non-nil, widens which
+// sessions' jobs a caller may stop.
+func NewJobKillTool(jobs *JobHooks) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		JobKillToolName,
 		jobKillDescription,
@@ -41,6 +43,9 @@ func NewJobKillTool() fantasy.AgentTool {
 			if !ok {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("background shell not found: %s", params.ShellID)), nil
 			}
+			if resp := jobAccessError(ctx, jobs, bgShell); resp != nil {
+				return *resp, nil
+			}
 
 			metadata := JobKillResponseMetadata{
 				ShellID:     params.ShellID,
@@ -48,8 +53,15 @@ func NewJobKillTool() fantasy.AgentTool {
 				Description: bgShell.Description,
 			}
 
-			err := bgManager.Kill(ctx, params.ShellID)
-			if err != nil {
+			// The model asked for this, so it needs no exit report.
+			bgShell.MarkConsumed()
+			if bgShell.IsDone() {
+				// Already finished: just stop tracking it.
+				_ = bgManager.Remove(params.ShellID)
+				result := fmt.Sprintf("Background shell %s had already finished and was removed", params.ShellID)
+				return fantasy.WithResponseMetadata(fantasy.NewTextResponse(result), metadata), nil
+			}
+			if err := bgManager.Terminate(ctx, params.ShellID, shell.ExitReasonKilledByAgent); err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
 			}
 

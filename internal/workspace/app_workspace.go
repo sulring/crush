@@ -577,6 +577,27 @@ func (w *AppWorkspace) MCPStartServer(ctx context.Context, name string) error {
 	return mcptools.InitializeSingleForced(ctx, name, w.store)
 }
 
+// JobsList lists the background jobs this workspace started; a non-empty
+// sessionID keeps only that session's jobs.
+func (w *AppWorkspace) JobsList(_ context.Context, sessionID string) ([]shell.JobInfo, error) {
+	return w.app.Jobs(sessionID), nil
+}
+
+// JobOutput returns a background job's snapshot and output.
+func (w *AppWorkspace) JobOutput(_ context.Context, id string, tailBytes int) (shell.JobOutput, error) {
+	return w.app.JobOutput(id, tailBytes)
+}
+
+// JobKill stops a background job on the user's behalf.
+func (w *AppWorkspace) JobKill(ctx context.Context, id string) error {
+	return w.app.JobKill(ctx, id)
+}
+
+// JobSetNotify turns a background job's exit report on or off.
+func (w *AppWorkspace) JobSetNotify(_ context.Context, id string, notify bool) error {
+	return w.app.JobSetNotify(id, notify)
+}
+
 // SkillsDisabled returns the skills disabled for this repository.
 func (w *AppWorkspace) SkillsDisabled(ctx context.Context) ([]string, error) {
 	return w.app.Sessions.SkillsDisabled(ctx)

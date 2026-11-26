@@ -776,6 +776,7 @@ func (app *App) setupEvents() {
 	app.subscribe(ctx, "mcp-channels", app.subscribeScopedChannelEvents)
 	app.subscribe(ctx, "lsp", SubscribeLSPEvents)
 	app.subscribe(ctx, "tool-progress", app.toolProgress.Subscribe)
+	app.subscribe(ctx, "jobs", app.subscribeJobEvents)
 	if app.Skills != nil {
 		app.subscribe(ctx, "skills", app.Skills.SubscribeEvents)
 	}

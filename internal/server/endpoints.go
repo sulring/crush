@@ -775,6 +775,46 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Fails(400, 404, 500).
 			Handle(c.handlePostWorkspaceMCPStartServer),
 
+		apigen.Get("/v1/workspaces/{id}/jobs").
+			Summary("List background jobs").
+			Tags("jobs").
+			PathParam("id", "Workspace ID").
+			QueryParam("session_id", "Only jobs started by this session").
+			Responds([]proto.JobInfo{}).
+			Fails(404, 500).
+			Handle(c.handleGetWorkspaceJobs),
+
+		apigen.Get("/v1/workspaces/{id}/jobs/{job_id}/output").
+			Summary("Get a background job's output").
+			Description("Returns the job's snapshot with its stdout and stderr. "+
+				"tail > 0 returns only the last tail bytes of each stream.").
+			Tags("jobs").
+			PathParam("id", "Workspace ID").
+			PathParam("job_id", "Job ID").
+			QueryParam("tail", "Bytes to keep from the end of each stream (0 = all)").
+			Responds(proto.JobOutput{}).
+			Fails(400, 404, 410, 500).
+			Handle(c.handleGetWorkspaceJobOutput),
+
+		apigen.Post("/v1/workspaces/{id}/jobs/{job_id}/kill").
+			Summary("Kill a background job").
+			Description("Stops the job on the user's behalf. A job that asked to "+
+				"report its exit tells the agent it was killed by the user.").
+			Tags("jobs").
+			PathParam("id", "Workspace ID").
+			PathParam("job_id", "Job ID").
+			Fails(404, 409, 410, 500).
+			Handle(c.handlePostWorkspaceJobKill),
+
+		apigen.Post("/v1/workspaces/{id}/jobs/{job_id}/notify").
+			Summary("Set a background job's exit report").
+			Tags("jobs").
+			PathParam("id", "Workspace ID").
+			PathParam("job_id", "Job ID").
+			Accepts(proto.JobNotifyRequest{}).
+			Fails(400, 404, 410, 500).
+			Handle(c.handlePostWorkspaceJobNotify),
+
 		apigen.Get("/v1/workspaces/{id}/skills/disabled").
 			Summary("List disabled skills").
 			Tags("skills").

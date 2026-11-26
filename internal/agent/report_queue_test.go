@@ -41,7 +41,7 @@ func TestReportCallWritesTheReport(t *testing.T) {
 	sess, err := env.sessions.Create(t.Context(), "parent")
 	require.NoError(t, err)
 	report := message.SubAgentReport{Label: "akiko-bugs", Output: "all good"}
-	got, err := a.createUserMessage(t.Context(), SessionAgentCall{SessionID: sess.ID, Report: &report}, "")
+	got, err := a.createUserMessage(t.Context(), SessionAgentCall{SessionID: sess.ID, Report: report}, "")
 	require.NoError(t, err)
 	require.Equal(t, []message.SubAgentReport{report}, got.SubAgentReports())
 }
@@ -61,7 +61,7 @@ func TestQueuedReportReachesTheTranscriptOnlyWhenDeliveredOrDropped(t *testing.T
 	a.activeRequests.Set(sess.ID, &activeCancel{cancel: func() {}})
 
 	report := message.SubAgentReport{Label: "akiko-bugs", Output: "all good"}
-	_, err = a.Run(t.Context(), SessionAgentCall{SessionID: sess.ID, Prompt: report.PromptText(), Report: &report})
+	_, err = a.Run(t.Context(), SessionAgentCall{SessionID: sess.ID, Prompt: report.PromptText(), Report: report})
 	require.NoError(t, err)
 	require.Equal(t, 1, a.QueuedPrompts(sess.ID))
 	msgs, err := env.messages.List(t.Context(), sess.ID)
@@ -80,7 +80,7 @@ func TestQueuedReportReachesTheTranscriptOnlyWhenDeliveredOrDropped(t *testing.T
 func TestUserPromptsQueueAheadOfReports(t *testing.T) {
 	t.Parallel()
 	report := func(label string) SessionAgentCall {
-		return SessionAgentCall{Prompt: label, Report: &message.SubAgentReport{Label: label}}
+		return SessionAgentCall{Prompt: label, Report: message.SubAgentReport{Label: label}}
 	}
 	var queue []SessionAgentCall
 	for _, call := range []SessionAgentCall{
@@ -141,4 +141,70 @@ func TestQueuedCallDropsQueueOnly(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, queued, 1)
 	require.False(t, queued[0].QueueOnly)
+}
+
+// A job report for a busy session queues behind the user's prompts like a
+// subagent report, and reaches the transcript as a JobReport part.
+func TestQueuedJobReportQueuesAfterUserPrompts(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	a := NewSessionAgent(SessionAgentOptions{
+		Models:   noModels,
+		Sessions: env.sessions,
+		Messages: env.messages,
+	}).(*sessionAgent)
+	sess, err := env.sessions.Create(t.Context(), "parent")
+	require.NoError(t, err)
+	a.activeRequests.Set(sess.ID, &activeCancel{cancel: func() {}})
+
+	report := message.JobReport{JobID: "00A", Command: "go test ./...", Reason: "exited"}
+	_, err = a.Run(t.Context(), SessionAgentCall{SessionID: sess.ID, Prompt: report.PromptText(), Report: report})
+	require.NoError(t, err)
+	_, err = a.Run(t.Context(), SessionAgentCall{SessionID: sess.ID, Prompt: "user line"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"user line", report.PromptText()}, a.QueuedPromptsList(sess.ID))
+
+	a.ClearQueue(sess.ID)
+	msgs, err := env.messages.List(t.Context(), sess.ID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1, "only the dropped report is recorded")
+	require.Equal(t, []message.JobReport{report}, msgs[0].JobReports())
+	require.False(t, msgs[0].IsPrompt())
+}
+
+// A job report that cannot wake its session is still recorded.
+func TestJobReportIsSavedEvenWhenWakingFails(t *testing.T) {
+	t.Parallel()
+	c, env := newDispatchTestCoordinator(t)
+	c.readyWg.Go(func() error { return errors.New("not ready") })
+	parent, err := env.sessions.Create(t.Context(), "parent")
+	require.NoError(t, err)
+	child, err := env.sessions.CreateTaskSession(t.Context(), "child-tool", parent.ID, "child")
+	require.NoError(t, err)
+
+	report := message.JobReport{JobID: "00B", Command: "make", Reason: "timeout", ExitCode: -1}
+	c.deliverJobReport(t.Context(), child.ID, report)
+
+	msgs, err := env.messages.List(t.Context(), parent.ID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1, "a finished subagent's job reports to the top-level session")
+	require.Equal(t, []message.JobReport{report}, msgs[0].JobReports())
+
+	require.True(t, c.canAccessJob(t.Context(), parent.ID, child.ID))
+	require.False(t, c.canAccessJob(t.Context(), child.ID, parent.ID))
+}
+
+func TestTailOutput(t *testing.T) {
+	t.Parallel()
+	out, cut := tailOutput("a\nb\nc", 5, 100)
+	require.False(t, cut)
+	require.Equal(t, "a\nb\nc", out)
+
+	out, cut = tailOutput("1\n2\n3\n4", 2, 100)
+	require.True(t, cut)
+	require.Equal(t, "3\n4", out)
+
+	out, cut = tailOutput("aaaa\nbbbb\ncc", 10, 7)
+	require.True(t, cut)
+	require.Equal(t, "cc", out)
 }

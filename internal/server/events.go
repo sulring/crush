@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/session"
+	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/charmbracelet/crush/internal/skills"
 	"github.com/charmbracelet/crush/internal/sshaskpass"
 )
@@ -237,6 +238,14 @@ func wrapEvent(ev any) *pubsub.Payload {
 		return envelope(pubsub.PayloadTypeToolProgress, pubsub.Event[proto.ToolProgress]{
 			Type:    e.Type,
 			Payload: proto.ToolProgress(e.Payload),
+		})
+	case pubsub.Event[shell.JobEvent]:
+		return envelope(pubsub.PayloadTypeJobEvent, pubsub.Event[proto.JobEvent]{
+			Type: e.Type,
+			Payload: proto.JobEvent{
+				Type: string(e.Payload.Type),
+				Job:  proto.JobInfoFromShell(e.Payload.Job),
+			},
 		})
 	default:
 		slog.Warn("Unrecognized event type for SSE wrapping", "type", fmt.Sprintf("%T", ev))
@@ -506,6 +515,8 @@ func messageToProto(m message.Message) proto.Message {
 				Failed: v.Failed,
 				Model:  v.Model,
 			})
+		case message.JobReport:
+			msg.Parts = append(msg.Parts, proto.JobReport(v))
 		}
 	}
 

@@ -32,7 +32,9 @@ type JobOutputResponseMetadata struct {
 	WorkingDirectory string `json:"working_directory"`
 }
 
-func NewJobOutputTool(spillDir string, progress pubsub.Publisher[ToolProgress]) fantasy.AgentTool {
+// NewJobOutputTool returns the job_output tool. jobs, when non-nil, widens
+// which sessions' jobs a caller may read.
+func NewJobOutputTool(spillDir string, progress pubsub.Publisher[ToolProgress], jobs *JobHooks) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		JobOutputToolName,
 		jobOutputDescription,
@@ -45,6 +47,9 @@ func NewJobOutputTool(spillDir string, progress pubsub.Publisher[ToolProgress]) 
 			bgShell, ok := bgManager.Get(params.ShellID)
 			if !ok {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("background shell not found: %s", params.ShellID)), nil
+			}
+			if resp := jobAccessError(ctx, jobs, bgShell); resp != nil {
+				return *resp, nil
 			}
 
 			if params.Wait {
@@ -64,12 +69,20 @@ func NewJobOutputTool(spillDir string, progress pubsub.Publisher[ToolProgress]) 
 			status := "running"
 			if done {
 				status = "completed"
+				switch reason := bgShell.Reason(); reason {
+				case shell.ExitReasonExited, "":
+				default:
+					status += fmt.Sprintf(" (%s)", reason)
+				}
 				if err != nil {
 					exitCode := shell.ExitCode(err)
 					if exitCode != 0 {
 						outputParts = append(outputParts, fmt.Sprintf("Exit code %d", exitCode))
 					}
 				}
+				// The model now has the final status, so the exit
+				// report would only repeat it.
+				bgShell.MarkConsumed()
 			}
 
 			output := strings.Join(outputParts, "\n")
