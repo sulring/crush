@@ -23,6 +23,7 @@ import (
 	mcpoauth "github.com/charmbracelet/crush/internal/oauth/mcp"
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/pubsub"
+	"github.com/charmbracelet/crush/internal/redact"
 	"github.com/charmbracelet/crush/internal/version"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -1333,6 +1334,7 @@ func createTransport(ctx context.Context, cfg *config.ConfigStore, name string, 
 					return nil, nil, fmt.Errorf("oauth_client_id: %w", err)
 				}
 				clientSecret, err := resolver.ResolveValue(m.OAuthClientSecret)
+				redact.Register("mcp "+name+" oauth client secret", clientSecret)
 				if err != nil {
 					return nil, nil, fmt.Errorf("oauth_client_secret: %w", err)
 				}
@@ -1404,6 +1406,7 @@ func createTransport(ctx context.Context, cfg *config.ConfigStore, name string, 
 					return nil, nil, fmt.Errorf("oauth_client_id: %w", err)
 				}
 				clientSecret, err := resolver.ResolveValue(m.OAuthClientSecret)
+				redact.Register("mcp "+name+" oauth client secret", clientSecret)
 				if err != nil {
 					return nil, nil, fmt.Errorf("oauth_client_secret: %w", err)
 				}

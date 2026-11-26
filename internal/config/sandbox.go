@@ -39,6 +39,8 @@ func (s *SandboxOptions) ShellOptions(workingDir string) shell.SandboxOptions {
 		Network:       s.NetworkAllowed(),
 		WritablePaths: expandSandboxPaths(s.WritablePaths, workingDir),
 		ReadOnlyPaths: expandSandboxPaths(s.ReadOnlyPaths, workingDir),
+		// Commands in the sandbox never see the credentials file.
+		HiddenPaths: []string{GlobalSecrets()},
 	}
 }
 
@@ -51,6 +53,9 @@ func (s *SandboxOptions) NewSandbox(workingDir string) (*shell.Sandbox, error) {
 	if !s.IsEnabled() {
 		return nil, nil
 	}
+	// Hidden paths must exist to be covered, so make sure the credentials
+	// file does even before the first key is stored.
+	ensureSecretsFile()
 	return shell.NewSandbox(workingDir, s.ShellOptions(workingDir))
 }
 

@@ -100,6 +100,7 @@ type ConfigStore struct {
 	workingDir         string
 	resolver           VariableResolver
 	globalDataPath     string   // ~/.local/share/crush/crush.json
+	secretsPath        string   // ~/.local/share/crush/secrets.json; empty disables routing
 	workspacePath      string   // .crush/crush.json
 	loadedPaths        []string // config files that were successfully loaded
 	knownProviders     []catwalk.Provider
@@ -350,6 +351,8 @@ func (s *ConfigStore) configPath(scope Scope) (string, error) {
 			return "", ErrNoWorkspaceConfig
 		}
 		return s.workspacePath, nil
+	case scopeSecrets:
+		return s.secretsPath, nil
 	default:
 		return s.globalDataPath, nil
 	}
@@ -358,7 +361,7 @@ func (s *ConfigStore) configPath(scope Scope) (string, error) {
 // HasConfigField checks whether a key exists in the config file for the given
 // scope.
 func (s *ConfigStore) HasConfigField(scope Scope, key string) bool {
-	path, err := s.configPath(scope)
+	path, err := s.configPath(s.fieldScope(scope, key))
 	if err != nil {
 		return false
 	}
@@ -406,6 +409,22 @@ func (s *ConfigStore) SetConfigFields(scope Scope, kv map[string]any) error {
 // (update). Both of those run under writeMu, which is what keeps the
 // snapshot map free of concurrent writers.
 func (s *ConfigStore) writeConfigFields(scope Scope, kv map[string]any) error {
+	plain, secret := s.splitSecretFields(scope, kv)
+	// Credentials first: if the second write fails they are in both files
+	// rather than in neither.
+	if len(secret) > 0 {
+		if err := s.writeConfigFieldsTo(scopeSecrets, secret); err != nil {
+			return err
+		}
+	}
+	return s.writeConfigFieldsTo(scope, plain)
+}
+
+// writeConfigFieldsTo writes kv to the file of exactly the given scope.
+func (s *ConfigStore) writeConfigFieldsTo(scope Scope, kv map[string]any) error {
+	if len(kv) == 0 {
+		return nil
+	}
 	// Sort keys for deterministic output regardless of map iteration
 	// order. This also ensures consistent results when callers pass
 	// overlapping JSONPath keys (e.g. "a" and "a.b").
@@ -476,7 +495,11 @@ func (s *ConfigStore) updateLocked(scope Scope, mutate func(*Config) map[string]
 	// our own write as an external change. Safe to touch the snapshot map
 	// here because we hold writeMu.
 	if path, err := s.configPath(scope); err == nil {
-		s.captureStalenessSnapshot(append(slices.Clone(s.loadedPaths), path))
+		paths := append(slices.Clone(s.loadedPaths), path)
+		if s.secretsPath != "" {
+			paths = append(paths, s.secretsPath)
+		}
+		s.captureStalenessSnapshot(paths)
 	}
 	return nil
 }
@@ -516,14 +539,23 @@ func (s *ConfigStore) pinPreferredModelLocked(modelType SelectedModelType, model
 //
 // The write is protected by an in-process mutex and a cross-process flock.
 func (s *ConfigStore) RemoveConfigField(scope Scope, key string) error {
-	err := s.atomicWrite(scope, func(data []byte) ([]byte, error) {
-		v, sErr := sjson.Delete(string(data), key)
-		if sErr != nil {
-			return nil, fmt.Errorf("failed to delete config field %s: %w", key, sErr)
+	remove := func(scope Scope) error {
+		return s.atomicWrite(scope, func(data []byte) ([]byte, error) {
+			v, sErr := sjson.Delete(string(data), key)
+			if sErr != nil {
+				return nil, fmt.Errorf("failed to delete config field %s: %w", key, sErr)
+			}
+			return []byte(v), nil
+		})
+	}
+	// A credential lives in the secrets file, but an older Crush may have
+	// left a copy in the data config, so remove it from both.
+	if scope == ScopeGlobal && s.secretsPath != "" && (isSecretKey(key) || coversSecretKey(key)) {
+		if err := remove(scopeSecrets); err != nil {
+			return err
 		}
-		return []byte(v), nil
-	})
-	if err != nil {
+	}
+	if err := remove(scope); err != nil {
 		return err
 	}
 
@@ -617,6 +649,7 @@ func (s *ConfigStore) SetProviderAPIKey(scope Scope, providerID string, apiKey a
 
 	switch v := apiKey.(type) {
 	case string:
+		registerSecret(providerID+" api key", v)
 		if err := s.SetConfigField(scope, fmt.Sprintf("providers.%s.api_key", providerID), v); err != nil {
 			return fmt.Errorf("failed to save api key to config file: %w", err)
 		}
@@ -658,6 +691,7 @@ func (s *ConfigStore) SetProviderAPIKey(scope Scope, providerID string, apiKey a
 		}
 	case *oauth.Token:
 		isToken = true
+		registerToken(providerID+" oauth", v)
 		// Hold the refresh lock across the write so a peer's in-flight
 		// token exchange cannot land on top of a credential the user just
 		// obtained interactively — which would silently invalidate the
@@ -1187,6 +1221,7 @@ func (s *ConfigStore) refreshLockPath(providerID string) string {
 
 // applyToken updates the in-memory provider config with the given token.
 func (s *ConfigStore) applyToken(providerConfig ProviderConfig, token *oauth.Token, providerID string) error {
+	registerToken(providerID+" oauth", token)
 	providerConfig.OAuthToken = token
 	// The OpenAI provider holds exactly one credential, so a ChatGPT
 	// token means there is no API key side by side with it.
@@ -1204,7 +1239,7 @@ func (s *ConfigStore) applyToken(providerConfig ProviderConfig, token *oauth.Tok
 // config file on disk. Returns nil if the token is not found or matches the
 // current in-memory token.
 func (s *ConfigStore) loadTokenFromDisk(scope Scope, providerID string) (*oauth.Token, error) {
-	path, err := s.configPath(scope)
+	path, err := s.configPath(s.fieldScope(scope, fmt.Sprintf("providers.%s.oauth", providerID)))
 	if err != nil {
 		return nil, err
 	}
@@ -1416,7 +1451,12 @@ func (s *ConfigStore) CaptureStalenessSnapshot(paths []string) {
 		seen[abs] = struct{}{}
 	}
 
-	// Also track workspace and global config paths if set
+	// Also track workspace, global and secrets config paths if set
+	if s.secretsPath != "" {
+		if abs, err := filepath.Abs(s.secretsPath); err == nil {
+			seen[abs] = struct{}{}
+		}
+	}
 	if s.workspacePath != "" {
 		abs, err := filepath.Abs(s.workspacePath)
 		if err == nil {
@@ -1463,6 +1503,7 @@ func (s *ConfigStore) ReloadFromDisk(ctx context.Context) error {
 func (s *ConfigStore) reloadFromDiskLocked(ctx context.Context) error {
 	// Migrate deprecated disable_notifications before reloading config.
 	migrateDisableNotifications()
+	migrateSecrets(ctx)
 
 	configPaths := lookupConfigs(s.workingDir)
 	cfg, loadedPaths, err := loadFromConfigPaths(ctx, configPaths)

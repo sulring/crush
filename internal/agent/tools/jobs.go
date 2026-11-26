@@ -21,6 +21,9 @@ type JobHooks struct {
 	// started by jobSessionID, such as a job one of its subagents started.
 	// Jobs are always reachable from the session that started them.
 	CanAccess func(ctx context.Context, callerSessionID, jobSessionID string) bool
+	// Env returns the environment for the commands the agent runs, with
+	// credentials removed. Nil inherits Crush's own environment.
+	Env func() []string
 }
 
 // jobNotifyGrace is how long the exit watcher waits after a job finishes

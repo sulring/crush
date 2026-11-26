@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/crush/internal/agent/tools"
 	"github.com/charmbracelet/crush/internal/message"
+	"github.com/charmbracelet/crush/internal/redact"
 	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -27,7 +28,7 @@ const (
 // reports only make sense when someone is there to act on them, so headless
 // runs never get them.
 func (c *coordinator) jobHooks() *tools.JobHooks {
-	hooks := &tools.JobHooks{CanAccess: c.canAccessJob}
+	hooks := &tools.JobHooks{CanAccess: c.canAccessJob, Env: c.agentEnv}
 	if c.interactive {
 		hooks.OnExit = c.reportJobExit
 	}
@@ -170,7 +171,7 @@ func buildJobReport(job *shell.BackgroundShell, spillDir string) message.JobRepo
 		}
 		output += stderr
 	}
-	output = ansi.Strip(strings.TrimRight(output, "\n"))
+	output = redact.String(ansi.Strip(strings.TrimRight(output, "\n")))
 
 	tail, cut := tailOutput(output, jobReportMaxLines, jobReportMaxBytes)
 	var path string

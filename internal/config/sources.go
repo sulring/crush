@@ -38,7 +38,7 @@ type ConfigSource struct {
 func ConfigSources(ctx context.Context, workingDir, dataDir string) ([]ConfigSource, error) {
 	dataDir = cmp.Or(dataDir, os.Getenv("CRUSH_DATA_DIR"))
 	globals := map[string]bool{}
-	for _, p := range []string{systemConfigPath, GlobalConfig(), shellConfigSibling(GlobalConfig()), GlobalConfigData()} {
+	for _, p := range []string{systemConfigPath, GlobalConfig(), shellConfigSibling(GlobalConfig()), GlobalConfigData(), GlobalSecrets()} {
 		if p != "" {
 			globals[filepath.Clean(p)] = true
 		}

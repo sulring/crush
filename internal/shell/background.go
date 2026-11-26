@@ -86,6 +86,8 @@ type JobOptions struct {
 	Timeout time.Duration
 	// NotifyOnExit asks for the job's owner to be told when it exits.
 	NotifyOnExit bool
+	// Env is the job's environment; nil inherits Crush's own.
+	Env []string
 }
 
 var (
@@ -139,6 +141,7 @@ func (m *BackgroundShellManager) StartJob(ctx context.Context, opts JobOptions) 
 
 	shell := NewShell(&Options{
 		WorkingDir: opts.WorkingDir,
+		Env:        opts.Env,
 		BlockFuncs: opts.BlockFuncs,
 		Coreutils:  opts.Coreutils,
 		Sandbox:    opts.Sandbox,

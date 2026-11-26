@@ -28,6 +28,30 @@ from those locations.
 If a directory has both `crushrc` and `crush.json`, they merge (`crushrc` wins
 on conflicts) and Crush logs a warning.
 
+## Credentials
+
+API keys and OAuth tokens never belong in config files you edit. Crush keeps
+them in a separate credentials file (`crush secrets path`), which is merged
+after the config files and which agent tools cannot read:
+
+- Keys entered in the TUI's API key dialog and tokens from `crush login` go
+  there automatically.
+- The user stores a key themselves with `crush secrets set <provider>`
+  (prompted without echo, or piped: `pass show x | crush secrets set x`).
+  `crush secrets list` shows what is stored, never the values.
+- A provider then needs no `--api-key`/`api_key` at all: configure its models
+  and options, and the stored key is used.
+- Referencing an environment variable or a command is fine too
+  (`--api-key "$OPENROUTER_API_KEY"`, `--api-key "$(pass show openrouter)"`):
+  the config then holds only the reference.
+
+Never ask the user to paste a key into the conversation, and never write a
+literal key into a config file. Ask them to run `crush secrets set
+<provider>` themselves. Commands you run do not see credential-looking
+environment variables (names ending in `_KEY`, `_TOKEN`, `_SECRET`, … and the
+ones provider keys refer to); the user can let one through with
+`option env-passthrough NAME` (`options.shell_env_passthrough`).
+
 ## crushrc at a glance
 
 A `crushrc` is a plain Bash script executed at load time with the same embedded

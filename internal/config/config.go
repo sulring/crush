@@ -597,6 +597,7 @@ type Options struct {
 	Experimental         *ExperimentalOptions `json:"experimental,omitempty" jsonschema:"description=Experimental features. They are unfinished and may change or be removed in any release."`
 	Coreutils            CoreutilsMode        `json:"coreutils,omitempty" jsonschema:"description=How core utilities run in Crush shells.,enum=turtle,enum=system,enum=auto,enum=off,default=auto"`
 	Sandbox              *SandboxOptions      `json:"sandbox,omitempty" jsonschema:"description=Opt-in bubblewrap sandbox for commands the agent runs (Linux only)."`
+	ShellEnvPassthrough  []string             `json:"shell_env_passthrough,omitempty" jsonschema:"description=Environment variables kept for commands the agent runs although they look like credentials. Names ending in _KEY\\, _TOKEN\\, _SECRET\\, _PASSWORD and the variables provider api_keys refer to are removed otherwise. Glob patterns; \"*\" turns removal off.,example=GH_TOKEN,example=AWS_*"`
 	Memory               *MemoryOptions       `json:"memory,omitempty" jsonschema:"description=Personal per-project memory: facts the agent keeps across sessions\\, stored outside the repository."`
 }
 
@@ -911,6 +912,7 @@ func (m MCPConfig) ResolvedHeaders(r VariableResolver) (map[string]string, error
 			continue
 		}
 		out[k] = v
+		registerHeader("mcp header", k, v)
 	}
 	return out, nil
 }
@@ -1546,6 +1548,7 @@ func resolveEnvs(envs map[string]string, r VariableResolver) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("env %s: %w", k, err)
 		}
+		registerEnvSecret("mcp env "+k, k, v)
 		res = append(res, fmt.Sprintf("%s=%s", k, v))
 	}
 	return res, nil

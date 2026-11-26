@@ -173,8 +173,8 @@ func (m *APIKeyInput) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	content := strings.Join([]string{
 		m.headerView(),
 		inputStyle.Render(m.inputView()),
-		textStyle.Render("This will be written in your global configuration:"),
-		textStyle.Render(config.GlobalConfigData()),
+		textStyle.Render("This will be stored in your secrets file:"),
+		textStyle.Render(config.GlobalSecrets()),
 		"",
 		helpView,
 	}, "\n")

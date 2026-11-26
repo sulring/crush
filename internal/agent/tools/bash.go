@@ -419,7 +419,15 @@ func (e bashExec) jobOptions() shell.JobOptions {
 		MaxJobs:      e.maxJobs,
 		Timeout:      time.Duration(max(e.params.Timeout, 0)) * time.Second,
 		NotifyOnExit: e.params.notifyOnExit(),
+		Env:          e.env(),
 	}
+}
+
+func (e bashExec) env() []string {
+	if e.jobs == nil || e.jobs.Env == nil {
+		return nil
+	}
+	return e.jobs.Env()
 }
 
 func executeBashCommand(ctx context.Context, e bashExec) (fantasy.ToolResponse, error) {

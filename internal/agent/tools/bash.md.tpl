@@ -24,6 +24,10 @@ Network access is blocked: downloads, package installs and API calls fail. Ask t
 </sandbox>
 {{- end }}
 
+<credentials>
+Environment variables that hold credentials (names ending in _KEY, _TOKEN, _SECRET, _PASSWORD, and those provider API keys refer to) are removed from the command environment, and known keys in any output show as [REDACTED:…]. If a command needs a credential, tell the user which variable and that they can allow it with `options.shell_env_passthrough`; do not try to recover the value.
+</credentials>
+
 <usage_notes>
 - Command required, working_dir optional (defaults to current directory)
 - IMPORTANT: Use Grep/Glob/Agent tools instead of 'find'/'grep'. Use View/LS tools instead of 'cat'/'head'/'tail'/'ls'

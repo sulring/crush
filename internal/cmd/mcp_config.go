@@ -278,6 +278,13 @@ func setMCPServer(ctx context.Context, path, name string, cfg config.MCPConfig, 
 
 // removeMCPServer deletes an MCP server from the config file at path.
 func removeMCPServer(ctx context.Context, path, name string) error {
+	// Crush keeps the OAuth token of a user-scoped server in the secrets
+	// file; drop it with the server so it does not outlive it.
+	if filepath.Clean(path) == filepath.Clean(config.GlobalConfigData()) {
+		if err := config.RemoveSecrets(ctx, mcpKeyPath(name)+".oauth_token"); err != nil {
+			return err
+		}
+	}
 	return updateMCPConfigFile(ctx, path, 0o600, func(data []byte) ([]byte, error) {
 		updated, err := sjson.DeleteBytes(data, mcpKeyPath(name))
 		if err != nil {

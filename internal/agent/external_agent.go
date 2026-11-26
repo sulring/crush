@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/crush/internal/agent/tools"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/permission"
+	"github.com/charmbracelet/crush/internal/redact"
 	"github.com/charmbracelet/crush/internal/shell"
 )
 
@@ -257,6 +258,7 @@ func externalResponse(name string, job *shell.BackgroundShell, spillDir string) 
 	if problem != "" || output == "" {
 		output = strings.TrimSpace(strings.Join(slices.DeleteFunc([]string{stdout, stderr}, func(s string) bool { return s == "" }), "\n"))
 	}
+	output = redact.String(output)
 	if output == "" && problem == "" {
 		problem = fmt.Sprintf("External agent %s finished but produced no output.", name)
 	}

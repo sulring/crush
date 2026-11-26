@@ -244,6 +244,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 
 	// Migrate deprecated disable_notifications before loading config.
 	migrateDisableNotifications()
+	migrateSecrets(ctx)
 
 	configPaths := lookupConfigs(workingDir)
 
@@ -251,6 +252,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config from paths %v: %w", configPaths, err)
 	}
+	warnLiteralKeys(loadedPaths)
 
 	cfg.setDefaults(workingDir, dataDir)
 
@@ -258,6 +260,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 		config:         cfg,
 		workingDir:     workingDir,
 		globalDataPath: GlobalConfigData(),
+		secretsPath:    GlobalSecrets(),
 		workspacePath:  filepath.Join(cfg.Options.DataDirectory, fmt.Sprintf("%s.json", appName)),
 		loadedPaths:    loadedPaths,
 	}
@@ -452,6 +455,13 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 	restore := PushPopCrushEnv()
 	defer restore()
 
+	for id, pc := range c.Providers.Seq2() {
+		registerToken(id+" oauth", pc.OAuthToken)
+	}
+	for name, m := range c.MCP {
+		registerToken("mcp "+name+" oauth", m.OAuthToken)
+	}
+
 	// When disable_default_providers is enabled, skip all default/embedded
 	// providers entirely. Users must fully specify any providers they want.
 	// We skip to the custom provider validation loop which handles all
@@ -522,6 +532,7 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 				continue
 			}
 			headers[k] = resolved
+			registerHeader(string(p.ID)+" header", k, resolved)
 		}
 		// Start from user config so all user fields survive without
 		// explicit copying. Overlay catwalk identity/endpoint fields
@@ -592,6 +603,7 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 			if apiKey := env.Get("HYPER_API_KEY"); apiKey != "" {
 				prepared.APIKey = apiKey
 				prepared.APIKeyTemplate = apiKey
+				registerSecret("hyper api key", apiKey)
 			} else {
 				v, err := resolver.ResolveValue(p.APIKey)
 				if v == "" || err != nil {
@@ -601,6 +613,7 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 					}
 					continue
 				}
+				registerSecret(string(p.ID)+" api key", v)
 			}
 		default:
 			// An OAuth login is a credential too: providers signed in
@@ -618,6 +631,7 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 				}
 				continue
 			}
+			registerSecret(string(p.ID)+" api key", v)
 		}
 		c.Providers.Set(string(p.ID), prepared)
 	}
@@ -654,6 +668,7 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 		if apiKey == "" || err != nil {
 			slog.Warn("Provider is missing API key, this might be OK for local providers", "provider", id)
 		}
+		registerSecret(id+" api key", apiKey)
 		baseURL, err := resolver.ResolveValue(providerConfig.BaseURL)
 		if baseURL == "" || err != nil {
 			slog.Warn("Skipping custom provider due to missing API endpoint", "provider", id, "error", err)
@@ -683,6 +698,7 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 				continue
 			}
 			providerConfig.ExtraHeaders[k] = resolved
+			registerHeader(id+" header", k, resolved)
 		}
 
 		c.Providers.Set(id, providerConfig)
@@ -1157,6 +1173,7 @@ func lookupConfigs(cwd string) []string {
 		GlobalConfig(),
 		shellConfigSibling(GlobalConfig()),
 		GlobalConfigData(),
+		GlobalSecrets(),
 	}
 
 	// Ordered high-to-low priority within a directory. LookupBounded returns

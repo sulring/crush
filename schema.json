@@ -851,6 +851,17 @@
           "$ref": "#/$defs/SandboxOptions",
           "description": "Opt-in bubblewrap sandbox for commands the agent runs (Linux only)."
         },
+        "shell_env_passthrough": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "GH_TOKEN",
+              "AWS_*"
+            ]
+          },
+          "type": "array",
+          "description": "Environment variables kept for commands the agent runs although they look like credentials. Names ending in _KEY, _TOKEN, _SECRET, _PASSWORD and the variables provider api_keys refer to are removed otherwise. Glob patterns; \"*\" turns removal off."
+        },
         "memory": {
           "$ref": "#/$defs/MemoryOptions",
           "description": "Personal per-project memory: facts the agent keeps across sessions, stored outside the repository."
