@@ -37,6 +37,9 @@ type AgentToolMessageItem struct {
 	// landing says only that the subagent launched, not that it is done.
 	dispatchLabel    string
 	dispatchReported bool
+	// dispatchExternal names the external agent CLI a dispatch handed its
+	// task to; it has no nested tool calls to show.
+	dispatchExternal string
 	dispatchStarted  time.Time
 	// dispatchReportedAt is when the report landed. The sidebar retires a
 	// subagent that has been finished a while, so the section does not
@@ -82,6 +85,7 @@ func (a *AgentToolMessageItem) parseDispatchLabel(toolCall message.ToolCall) {
 	var params agent.AgentDispatchParams
 	if json.Unmarshal([]byte(toolCall.Input), &params) == nil && strings.TrimSpace(params.Label) != "" {
 		a.dispatchLabel = strings.TrimSpace(params.Label)
+		a.dispatchExternal = strings.TrimSpace(params.Agent)
 		a.dispatchStarted = time.Now()
 	}
 }
@@ -253,6 +257,7 @@ func (a *AgentToolMessageItem) DispatchStatus() (DispatchStatus, bool) {
 	}
 	status := DispatchStatus{
 		Label:    a.dispatchLabel,
+		External: a.dispatchExternal,
 		Running:  !a.dispatchSettled() && a.Status() != ToolStatusCanceled,
 		Started:  a.dispatchStarted,
 		Finished: a.dispatchReportedAt,
@@ -262,7 +267,9 @@ func (a *AgentToolMessageItem) DispatchStatus() (DispatchStatus, bool) {
 
 // DispatchStatus describes what a dispatched subagent is up to.
 type DispatchStatus struct {
-	Label    string
+	Label string
+	// External names the external agent CLI running it, if any.
+	External string
 	Running  bool
 	Started  time.Time
 	Finished time.Time // When its report landed; zero while running.
@@ -292,7 +299,7 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 	// pairs with the report item that arrives later under the same label.
 	var header string
 	if r.agent.dispatchLabel != "" {
-		header = subagentHeader(sty, opts.Status, prettifyToolName(opts.ToolCall.Name), r.agent.dispatchLabel, dispatchRunModel(opts), cappedWidth, opts)
+		header = subagentHeader(sty, opts.Status, prettifyToolName(opts.ToolCall.Name), r.agent.dispatchLabel, r.agent.dispatchModelOrExternal(opts), cappedWidth, opts)
 	} else {
 		header = toolHeader(sty, opts.Status, "Agent", cappedWidth, opts)
 	}
@@ -543,6 +550,7 @@ func addNestedTools(sty *styles.Styles, root *tree.Tree, nested []ToolMessageIte
 }
 
 // subagentHeader renders "✓ Create Subagent → Betty date-impl (model=hyper/glm-5)", truncating the model rather than dropping it.
+// An external agent's model, "claude (external)", renders as "(external=claude)".
 func subagentHeader(sty *styles.Styles, status ToolStatus, name, label, model string, width int, opts *ToolRenderOpts) string {
 	header := toolHeader(sty, status, name, width, opts, subagentTarget(sty, label))
 	const minModelWidth = 12
@@ -550,7 +558,11 @@ func subagentHeader(sty *styles.Styles, status ToolStatus, name, label, model st
 	if model == "" || room < minModelWidth {
 		return header
 	}
-	return header + " " + sty.Tool.ParamMain.Render(ansi.Truncate("(model="+model+")", room, "…)"))
+	tag := "model=" + model
+	if external, ok := strings.CutSuffix(model, agent.ExternalModelSuffix); ok {
+		tag = "external=" + external
+	}
+	return header + " " + sty.Tool.ParamMain.Render(ansi.Truncate("("+tag+")", room, "…)"))
 }
 
 // SubagentReportTitle renders "Subagent Report → Name label" as a report's
@@ -592,4 +604,17 @@ func dispatchRunModel(opts *ToolRenderOpts) string {
 		_ = json.Unmarshal([]byte(opts.Result.Metadata), &meta)
 	}
 	return meta.RunModel
+}
+
+// dispatchModelOrExternal is what the dispatch header names its subagent's
+// runner by: the recorded model, or the external agent named in the call
+// while its result is still pending.
+func (a *AgentToolMessageItem) dispatchModelOrExternal(opts *ToolRenderOpts) string {
+	if model := dispatchRunModel(opts); model != "" {
+		return model
+	}
+	if a.dispatchExternal != "" {
+		return a.dispatchExternal + agent.ExternalModelSuffix
+	}
+	return ""
 }

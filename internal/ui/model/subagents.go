@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -82,6 +83,11 @@ func (m *UI) subAgentRow(status chat.DispatchStatus, width int) string {
 		icon, state = t.Resource.OfflineIcon.String(), ""
 	case !status.Started.IsZero():
 		state = common.FormatDuration(common.ElapsedSince(status.Started, now))
+	}
+	// An external agent is named beside its state, since it runs outside
+	// Crush and has no tool calls of its own to show.
+	if status.External != "" {
+		state = strings.TrimSpace(status.External + " " + state)
 	}
 	var extra string
 	if state != "" {

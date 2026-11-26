@@ -131,6 +131,10 @@ func agentStatusRows(sty *styles.Styles, result *message.ToolResult, width int) 
 			state += " " + a.Timing
 		}
 		facts := []string{state, toolCallCount(a.ToolCalls)}
+		if a.Agent != "" {
+			// An external agent's tool calls happen outside Crush.
+			facts[1] = "external " + a.Agent
+		}
 		if a.Access == "write" {
 			facts = append(facts, "can write")
 		}

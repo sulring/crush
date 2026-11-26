@@ -170,3 +170,54 @@ func TestDispatchCollapsesOlderToolCalls(t *testing.T) {
 	require.NotContains(t, out, "earlier tool calls")
 	require.Contains(t, out, "f00.go")
 }
+
+// An external agent dispatch has no nested tool calls; it renders its task
+// and names the external agent instead of a model.
+func TestDispatchHeaderNamesExternalAgent(t *testing.T) {
+	t.Parallel()
+	sty := styles.CharmtonePantera()
+	call := message.ToolCall{
+		ID:       "call-1",
+		Name:     agent.AgentDispatchToolName,
+		Input:    `{"prompt":"review the diff","label":"audit","agent":"claude"}`,
+		Finished: true,
+	}
+
+	// Before the result lands the call already names the agent.
+	pending := NewToolMessageItem(&sty, "msg-1", call, nil, false, "/tmp")
+	require.Contains(t, renderPlain(t, pending)[0], "(external=claude)")
+
+	item := NewToolMessageItem(&sty, "msg-1", call, &message.ToolResult{
+		ToolCallID: "call-1",
+		Content:    `Started external agent claude as "sasha-audit".`,
+		Metadata:   `{"label":"sasha-audit","external":"claude","run_model":"claude (external)"}`,
+	}, false, "/tmp")
+	out := strings.Join(renderPlain(t, item), "\n")
+	require.Contains(t, out, "Create Subagent → Sasha audit (external=claude)")
+	require.Contains(t, out, "review the diff")
+
+	status, ok := item.(*AgentToolMessageItem).DispatchStatus()
+	require.True(t, ok)
+	require.Equal(t, "claude", status.External)
+	require.True(t, status.Running, "it runs until its report lands")
+
+	report := strings.Join(renderPlain(t, NewSubAgentReportItem(&sty, "sasha-audit", "claude (external)", "Looks fine.", false)), "\n")
+	require.Contains(t, report, "Subagent Report → Sasha audit (external=claude)")
+	require.Contains(t, report, "Looks fine.")
+}
+
+// agent_status names an external agent where tool calls would go.
+func TestAgentStatusRowsNameExternalAgent(t *testing.T) {
+	t.Parallel()
+	sty := styles.CharmtonePantera()
+	item := NewToolMessageItem(&sty, "msg-1", message.ToolCall{
+		ID: "call-1", Name: agent.AgentStatusToolName, Input: `{}`, Finished: true,
+	}, &message.ToolResult{
+		ToolCallID: "call-1",
+		Content:    "- a: running",
+		Metadata:   `{"agents":[{"label":"betty-a","state":"running","timing":"for 1m","access":"read","agent":"codex","tool_calls":0}]}`,
+	}, false, "/tmp")
+	out := strings.Join(renderPlain(t, item), "\n")
+	require.Contains(t, out, "running for 1m · external codex")
+	require.NotContains(t, out, "tool calls")
+}

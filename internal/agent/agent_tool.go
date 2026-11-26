@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"slices"
+	"strings"
 
 	"charm.land/fantasy"
 	"golang.org/x/sync/errgroup"
@@ -20,6 +21,9 @@ var agentToolDescription string
 type AgentParams struct {
 	Prompt string `json:"prompt" description:"The task for the agent to perform"`
 	Access string `json:"access,omitempty" description:"\"read\" (default) for a subagent that can only inspect the codebase, or \"write\" for one that can also edit files"`
+	// Agent names an external agent CLI to run instead of an internal
+	// subagent.
+	Agent string `json:"agent,omitempty" description:"The name of an external agent to hand the task to, from the list in this tool's description. Omit for an internal subagent"`
 }
 
 const (
@@ -140,10 +144,13 @@ func (c *coordinator) agentTool(ctx context.Context, parentAgentID string) (fant
 	}
 	return fantasy.NewParallelAgentTool(
 		AgentToolName,
-		agentToolDescription,
+		strings.TrimSpace(agentToolDescription)+externalAgentCatalog(c.externalAgents()),
 		func(ctx context.Context, params AgentParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			if params.Prompt == "" {
 				return fantasy.NewTextErrorResponse("prompt is required"), nil
+			}
+			if strings.TrimSpace(params.Agent) != "" {
+				return c.runExternalBlocking(ctx, params, call, readOnly)
 			}
 
 			agent, refusal := resolveSubAgent(agents, params.Access, readOnly)

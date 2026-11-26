@@ -18,6 +18,7 @@ import (
 
 	"github.com/charmbracelet/crush/internal/agent/tools"
 	"github.com/charmbracelet/crush/internal/message"
+	"github.com/charmbracelet/crush/internal/shell"
 )
 
 //go:embed templates/agent_dispatch_tool.md
@@ -45,6 +46,9 @@ type AgentDispatchParams struct {
 	Prompt string `json:"prompt" description:"The task for the subagent to perform"`
 	Label  string `json:"label" description:"A short label for this subagent's scope; the result returns the name to address it by"`
 	Access string `json:"access,omitempty" description:"\"read\" (default) for a subagent that can only inspect the codebase, or \"write\" for one that can also edit files"`
+	// Agent names an external agent CLI to run instead of an internal
+	// subagent.
+	Agent string `json:"agent,omitempty" description:"The name of an external agent to hand the task to, from the list in this tool's description. Omit for an internal subagent"`
 
 	// Model override. When none of these is given the subagent runs on the
 	// session's subagent model with its configured settings.
@@ -71,7 +75,9 @@ type AgentSendResponseMetadata struct {
 // call asked for it, with the provider resolved, so a resume after restart
 // runs on the same provider whatever the session's model is by then.
 type AgentDispatchResponseMetadata struct {
-	Label     string `json:"label"`
+	Label string `json:"label"`
+	// External names the external agent CLI the dispatch started, if any.
+	External  string `json:"external,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Provider  string `json:"provider,omitempty"`
 	Reasoning string `json:"reasoning,omitempty"`
@@ -169,6 +175,12 @@ type dispatchedAgent struct {
 	// instead of a report.
 	inline  bool
 	outcome runOutcome
+
+	// external names the external agent CLI running this subagent; it is
+	// empty for an internal one.
+	external string
+	// job is the background job running an external agent. Guarded by mu.
+	job *shell.BackgroundShell
 
 	// rolledUpCost is the child session's cumulative cost already added to
 	// the parent. Each run rolls up only what it spent since, since the
@@ -387,13 +399,16 @@ func (c *coordinator) agentDispatchTool(ctx context.Context, parentAgentID strin
 
 	return fantasy.NewParallelAgentTool(
 		AgentDispatchToolName,
-		strings.TrimSpace(agentDispatchToolDescription)+dispatchModelCatalog(c.cfg.Config(), parentModel()),
+		strings.TrimSpace(agentDispatchToolDescription)+dispatchModelCatalog(c.cfg.Config(), parentModel())+externalAgentCatalog(c.externalAgents()),
 		func(ctx context.Context, params AgentDispatchParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			if params.Prompt == "" {
 				return fantasy.NewTextErrorResponse("prompt is required"), nil
 			}
 			if strings.TrimSpace(params.Label) == "" {
 				return fantasy.NewTextErrorResponse("label is required"), nil
+			}
+			if strings.TrimSpace(params.Agent) != "" {
+				return c.dispatchExternal(ctx, params, call, readOnly)
 			}
 
 			agent, refusal := resolveSubAgent(agents, params.Access, readOnly)
@@ -513,6 +528,17 @@ func (c *coordinator) runDispatched(ctx context.Context, entry *dispatchedAgent,
 	}()
 }
 
+// displayModel names what the subagent runs on, for its report.
+func (d *dispatchedAgent) displayModel() string {
+	if d.external != "" {
+		return externalModelName(d.external)
+	}
+	if agent := d.runner(); agent != nil {
+		return modelDisplayName(agent.Model())
+	}
+	return ""
+}
+
 // runner is the agent running this subagent; agent_send can swap it.
 func (d *dispatchedAgent) runner() SessionAgent {
 	d.mu.Lock()
@@ -622,7 +648,7 @@ func (c *coordinator) reportDispatchResult(entry *dispatchedAgent, resp fantasy.
 		Label:  entry.Label,
 		Output: body,
 		Failed: failed,
-		Model:  modelDisplayName(entry.runner().Model()),
+		Model:  entry.displayModel(),
 	}
 	ctx := context.Background()
 	if _, err := c.runReport(ctx, entry.ParentSessionID, report); err != nil {
@@ -701,6 +727,9 @@ func (c *coordinator) agentSendTool(parentModel func() Model) fantasy.AgentTool 
 				// subagent. The transcript and the child session still hold
 				// the work, so rebuild the entry rather than refusing.
 				rebuilt, err := c.rehydrateDispatch(ctx, parentSessionID, label)
+				if errors.Is(err, errExternalAgentNotResumable) {
+					return fantasy.NewTextErrorResponse(err.Error()), nil
+				}
 				if err != nil {
 					return fantasy.NewTextErrorResponse(fmt.Sprintf(
 						"no subagent %q; running: %s",
@@ -708,6 +737,9 @@ func (c *coordinator) agentSendTool(parentModel func() Model) fantasy.AgentTool 
 					)), nil
 				}
 				entry = rebuilt
+			}
+			if entry.external != "" {
+				return fantasy.NewTextErrorResponse(errExternalAgentNotResumable.Error()), nil
 			}
 
 			if params.switchesModel() {
@@ -876,6 +908,9 @@ func (c *coordinator) rehydrateDispatch(ctx context.Context, parentSessionID, la
 	// kept, but reopening it after a restart is not supported.
 	if record.Tool == tools.AgenticFetchToolName {
 		return nil, fmt.Errorf("subagent %q was a search and cannot be resumed", label)
+	}
+	if record.Agent != "" {
+		return nil, errExternalAgentNotResumable
 	}
 
 	// Rehydration replays the access level recorded in the transcript, so

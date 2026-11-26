@@ -121,6 +121,7 @@ Available Commands:
   mcp           Manage MCP servers
   lsp           Manage language servers
   hook          Manage hooks
+  external_agent Manage external agent CLIs used as subagents
   permissions   Configure tool permissions
   option        Configure general Crush behavior
 ```
@@ -469,6 +470,123 @@ Usage:
 
 Flags:
       --name string              remove hooks with this name
+```
+
+### external_agent
+
+Manage external agent CLIs (Claude Code, Codex, Gemini CLI, or anything else
+that takes a prompt and prints an answer). Crush's agent can hand a task to
+one the same way it starts its own subagents: `agent_dispatch` (and the
+blocking `agent` tool in `crush run`) take an `agent` parameter naming it.
+
+```text
+Usage:
+  external_agent [command]
+
+Available Commands:
+  add       Add or update an external agent
+  remove    Remove an external agent
+  rm        Alias for remove
+```
+
+#### `external_agent add`
+
+Add an external agent, or update an existing one with the same name. The
+names `claude`, `codex` and `gemini` come with presets, so a bare
+`external_agent add claude` is enough; any flag you pass replaces the
+preset's value for that field. An agent is only offered to the model when
+its command is on `PATH`.
+
+```text
+Usage:
+  external_agent add <name> [flags]
+
+Flags:
+      --command string           command to run (required unless preset)
+      --args string              argument always passed (repeatable)
+      --prompt-via string        "arg" (default): prompt is the last
+                                 argument; "stdin": prompt on stdin
+      --read-args string         extra argument for read-only tasks (repeatable)
+      --write-args string        extra argument for tasks that edit (repeatable)
+      --env key value            environment variable (repeatable)
+      --description string       what it is good at, shown to the model
+      --timeout int              seconds before the run is killed
+                                 (default 1800, 0 = no limit)
+      --disabled bool            disable without removing
+```
+
+```bash
+# Use the presets.
+external_agent add claude
+external_agent add codex --timeout 600
+
+# Bring your own: prompt on stdin, extra flags for writing, a one-hour limit.
+external_agent add mybot --command my-agent \
+  --args run --args --quiet \
+  --prompt-via stdin --write-args --allow-edits \
+  --env MY_AGENT_MODE strict \
+  --description "Our in-house agent, good at small, well-scoped edits." \
+  --timeout 3600
+```
+
+The presets are:
+
+| Name     | Command and args                    | `read` access                  | `write` access                        |
+| -------- | ----------------------------------- | ------------------------------ | ------------------------------------- |
+| `claude` | `claude -p --output-format text`    | `--permission-mode plan`       | `--permission-mode acceptEdits`       |
+| `codex`  | `codex exec`                        | `--sandbox read-only`          | `--sandbox workspace-write`           |
+| `gemini` | `gemini --output-format text`       | `--approval-mode default`      | `--approval-mode auto_edit`           |
+
+The prompt is appended as the last argument for all three. Values are used
+literally: arguments and env values are quoted, so nothing in them, or in the
+prompt, is expanded by a shell.
+
+How a run works:
+
+- It runs in the working directory as a background job, so it shows in the
+  jobs dialog and can be killed there. When Crush's command sandbox is on
+  it applies to the agent as it does to any command, so the agent CLI needs
+  whatever access (network, its own config directory) the sandbox allows.
+- Its stdout becomes the subagent report (stderr too, if it fails). Long
+  output is cut to its end in the report and saved in full to a file whose
+  path the report gives.
+- A timeout, a non-zero exit, or being killed reports as a failed subagent.
+- `agent_stop` kills it, and `agent_status` shows it with its latest output.
+  It runs one-shot, so `agent_send` cannot reach it; dispatch a new one.
+- `model`, `provider` and `reasoning` do not apply and are refused.
+- Plan mode only allows `read` access, as for internal subagents.
+- Every run asks permission first, showing the full command line, unless
+  you are in yolo mode. "Allow for session" covers every later run of that
+  agent in the session. To skip the prompt for an agent altogether, allow
+  `external_agent:run` or `external_agent` with `permissions allow`.
+
+In `crush.json` the same lives under `external_agents`:
+
+```jsonc
+{
+  "external_agents": {
+    "claude": {},
+    "codex": { "timeout": 600 },
+    "reviewer": {
+      "command": "my-review-bot",
+      "args": ["--quiet"],
+      "prompt_via": "stdin",
+      "write_args": ["--allow-edits"],
+      "env": { "REVIEW_BOT_MODE": "strict" },
+      "description": "Our in-house reviewer.",
+    },
+  },
+}
+```
+
+#### `external_agent remove`
+
+Remove an external agent.
+
+```text
+Usage:
+  external_agent remove <name>
+  external_agent rm <name>
 ```
 
 ### permissions

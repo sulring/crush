@@ -38,6 +38,8 @@ type dispatchRecord struct {
 	// agent or agentic_fetch tool when a blocking call was moved to the
 	// background. It picks which agent a follow-up reopens into.
 	Tool string
+	// Agent names the external agent CLI the dispatch ran, if any.
+	Agent string
 	// The model override as asked for; the result fills in the provider.
 	Model     string
 	Provider  string
@@ -114,6 +116,7 @@ func dispatchHistory(msgs []message.Message) dispatchRecords {
 				MessageID: msg.ID,
 				CallID:    call.ID,
 				Tool:      AgentDispatchToolName,
+				Agent:     strings.TrimSpace(params.Agent),
 				Model:     strings.TrimSpace(params.Model),
 				Provider:  strings.TrimSpace(params.Provider),
 				Reasoning: strings.TrimSpace(params.Reasoning),
@@ -219,9 +222,13 @@ func (c *coordinator) reconcileDispatches(ctx context.Context, agent SessionAgen
 		if _, live := c.dispatched.Get(dispatchKey(sessionID, label)); live {
 			continue
 		}
+		output := "Interrupted: Crush exited while this subagent was running. Its session is kept; agent_send resumes it with its work in context."
+		if record.Agent != "" {
+			output = "Interrupted: Crush exited while this external agent was running. External agents cannot be resumed; dispatch a new one if the work is still needed."
+		}
 		c.recordDispatchReport(sessionID, message.SubAgentReport{
 			Label:  label,
-			Output: "Interrupted: Crush exited while this subagent was running. Its session is kept; agent_send resumes it with its work in context.",
+			Output: output,
 			Failed: true,
 		})
 	}
@@ -316,6 +323,7 @@ type AgentStatusSummary struct {
 	Detail    string        `json:"detail,omitempty"` // Stop reason.
 	Timing    string        `json:"timing,omitempty"` // "for 2m" or "5m ago".
 	Access    string        `json:"access"`
+	Agent     string        `json:"agent,omitempty"` // External agent name.
 	ToolCalls int           `json:"tool_calls"`
 	Cost      float64       `json:"cost,omitempty"`
 }
@@ -328,6 +336,7 @@ func (c *coordinator) summarizeDispatch(parentSessionID string, record *dispatch
 		Label:     record.Label,
 		State:     SubagentFinished,
 		Access:    record.Access,
+		Agent:     record.Agent,
 		ToolCalls: activity.toolCalls,
 		Cost:      activity.cost,
 	}
@@ -372,7 +381,11 @@ func (c *coordinator) describeDispatch(ctx context.Context, parentSessionID stri
 	if sum.Timing != "" {
 		fmt.Fprintf(&sb, " %s", sum.Timing)
 	}
-	fmt.Fprintf(&sb, ", %s access, %d tool calls", sum.Access, sum.ToolCalls)
+	if sum.Agent != "" {
+		fmt.Fprintf(&sb, ", external agent %s, %s access", sum.Agent, sum.Access)
+	} else {
+		fmt.Fprintf(&sb, ", %s access, %d tool calls", sum.Access, sum.ToolCalls)
+	}
 	if sum.Cost > 0 {
 		fmt.Fprintf(&sb, ", $%.2f", sum.Cost)
 	}
@@ -392,6 +405,13 @@ func (c *coordinator) describeDispatch(ctx context.Context, parentSessionID stri
 	}
 	if activity.lastText != "" {
 		fmt.Fprintf(&sb, "\n\nLatest output:\n%s", truncateForStatus(activity.lastText, 2000))
+	}
+	if sum.Agent != "" {
+		if entry, ok := c.dispatched.Get(dispatchKey(parentSessionID, record.Label)); ok && entry.external != "" {
+			if live := entry.liveOutput(); live != "" {
+				fmt.Fprintf(&sb, "\n\nLatest output:\n%s", live)
+			}
+		}
 	}
 	if record.LastReport != nil {
 		fmt.Fprintf(&sb, "\n\nLast report:\n%s", truncateForStatus(record.LastReport.Output, 2000))
