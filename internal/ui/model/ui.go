@@ -1227,6 +1227,16 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyJobs(msg)
 	case jobOutputLoadedMsg:
 		m.applyJobOutput(msg)
+	case memoriesLoadedMsg:
+		m.applyMemories(msg)
+	case memoryLoadedMsg:
+		if cmd := m.applyMemory(msg); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	case memoryEditReadyMsg:
+		cmds = append(cmds, m.runMemoryEditor(msg))
+	case memoryEditedMsg:
+		cmds = append(cmds, m.saveEditedMemory(msg))
 	case jobsTickMsg:
 		if cmd := m.jobsTick(); cmd != nil {
 			cmds = append(cmds, cmd)
@@ -2759,6 +2769,14 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		cmds = append(cmds, m.killJob(msg.ID))
 	case dialog.ActionJobSetNotify:
 		cmds = append(cmds, m.setJobNotify(msg.ID, msg.Notify))
+	case dialog.ActionMemoryView:
+		cmds = append(cmds, m.loadMemory(msg.Name))
+	case dialog.ActionMemoryEdit:
+		cmds = append(cmds, m.editMemory(msg.Name))
+	case dialog.ActionMemoryDelete:
+		cmds = append(cmds, m.deleteMemory(msg.Name))
+	case dialog.ActionMemorySetAutoExtract:
+		cmds = append(cmds, m.setMemoryAutoExtract(msg.Enabled))
 	case dialog.ActionToggleSkill:
 		// Sequence apply then refresh: the refresh must read the
 		// overrides after the toggle commits, or the dialog shows stale
@@ -6022,6 +6040,10 @@ func (m *UI) openDialog(id string) tea.Cmd {
 		if cmd := m.openJobsDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	case dialog.MemoryID:
+		if cmd := m.openMemoryDialog(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	case dialog.FilePickerID:
 		if cmd := m.openFilesDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
@@ -6416,6 +6438,8 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 		return m.handleAWSSSOAuth(n.AWSSOCommand, n.AWSSOURL)
 	case notify.TypeAWSSSOAuthResult:
 		return m.handleAWSSSOAuthResult(n.Message)
+	case notify.TypeMemorySaved:
+		return m.handleMemorySaved(n.Message)
 	default:
 		return nil
 	}

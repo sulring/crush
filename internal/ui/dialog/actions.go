@@ -32,6 +32,29 @@ type ActionOpenDialog struct {
 	DialogID string
 }
 
+// ActionMemoryView asks the UI to load a memory's body for the memory
+// dialog's view.
+type ActionMemoryView struct {
+	Name string
+}
+
+// ActionMemoryEdit asks the UI to open a memory in the external editor.
+type ActionMemoryEdit struct {
+	Name string
+}
+
+// ActionMemoryDelete asks the UI to delete a memory; the dialog has
+// already confirmed it.
+type ActionMemoryDelete struct {
+	Name string
+}
+
+// ActionMemorySetAutoExtract asks the UI to turn automatic memory
+// extraction on or off in the global config.
+type ActionMemorySetAutoExtract struct {
+	Enabled bool
+}
+
 // ActionSelectSession is a message indicating a session has been selected.
 type ActionSelectSession struct {
 	Session session.Session

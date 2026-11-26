@@ -541,6 +541,12 @@ func (c *Commands) defaultCommands() []*CommandItem {
 		DialogID: JobsID,
 	}))
 
+	if cfg.Options.MemoryEnabled() {
+		commands = append(commands, NewCommandItem(c.com.Styles, "memory", "Memory", "", ActionOpenDialog{
+			DialogID: MemoryID,
+		}))
+	}
+
 	if c.hasTodos || c.hasQueue {
 		var label string
 		switch {
