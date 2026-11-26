@@ -1233,13 +1233,19 @@ func (b *Backend) SetCurrentSession(ctx context.Context, workspaceID, clientID, 
 		ws.clientsMu.Unlock()
 		return ErrClientNotAttached
 	}
-	changed := cs.currentSessionID != sessionID
+	prev := cs.currentSessionID
+	changed := prev != sessionID
 	cs.currentSessionID = sessionID
 	cs.sessionReported = true
 	if changed {
 		publishClientSession(ws, clientID, sessionID)
 	}
 	ws.clientsMu.Unlock()
+
+	// Leaving a session is the cue to extract memories from it.
+	if changed && prev != "" && ws.App != nil {
+		ws.SessionLeft(prev)
+	}
 
 	// A prompt that was raised while no client viewed the session
 	// would otherwise stay unanswered until the run is cancelled.

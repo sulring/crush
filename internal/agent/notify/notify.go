@@ -25,6 +25,9 @@ const (
 	// finished. Message carries the error text when it failed, empty on
 	// success.
 	TypeAWSSSOAuthResult Type = "aws_sso_auth_result"
+	// TypeMemorySaved indicates automatic extraction changed the personal
+	// memory. Message carries a short summary such as "Saved 2 memories".
+	TypeMemorySaved Type = "memory_saved"
 )
 
 // Notification represents a domain event published by the agent.

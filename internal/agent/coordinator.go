@@ -234,6 +234,10 @@ type coordinator struct {
 	// titles is shared by every agent built here, sub-agents included, so
 	// CancelAll on the current agent drains all title generation.
 	titles titleTracker
+
+	// memory holds the personal memory stores by directory, and the state
+	// of automatic memory extraction.
+	memory memoryState
 }
 
 // CoordinatorOptions holds the dependencies for NewCoordinator. Using a
@@ -308,7 +312,7 @@ func NewCoordinator(ctx context.Context, opts CoordinatorOptions) (Coordinator, 
 	}
 	c.promptTexts = promptTexts
 
-	coderPrompt, err := c.newPrompt("coder", c.skillOverrideOptions()...)
+	coderPrompt, err := c.newPrompt("coder", append(c.skillOverrideOptions(), c.memoryPromptOption())...)
 	if err != nil {
 		return nil, err
 	}
@@ -327,6 +331,7 @@ func NewCoordinator(ctx context.Context, opts CoordinatorOptions) (Coordinator, 
 	planSystemPrompt, err := c.newPrompt("plan", append(
 		c.skillOverrideOptions(),
 		prompt.WithToolNames(c.effectiveToolNames(planCfg, false)),
+		c.memoryPromptOption(),
 	)...)
 	if err != nil {
 		return nil, err
@@ -522,6 +527,7 @@ func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, report messa
 			OnAuthRefresh:     c.makeAuthRefreshCallback(providerCfg),
 		})
 	}
+	c.noteMemorySession(sessionID)
 	beforeLoaded := c.skillTracker.LoadedNames()
 	result, originalErr := run()
 	logTurnSkillUsage(sessionID, prompt, c.activeSkills, c.skillTracker, beforeLoaded)
@@ -962,8 +968,8 @@ func (c *coordinator) skillOverrideOptions() []prompt.Option {
 }
 
 // skillToggleKey fingerprints everything that decides which skills the
-// system prompt lists: the config's disabled list and the repository
-// overrides.
+// system prompt lists, the config's disabled list and the repository
+// overrides, and the personal memory index it shows.
 func (c *coordinator) skillToggleKey(ctx context.Context) string {
 	var configDisabled []string
 	if opts := c.cfg.Config().Options; opts != nil {
@@ -971,13 +977,13 @@ func (c *coordinator) skillToggleKey(ctx context.Context) string {
 	}
 	repoDisabled, _ := c.sessions.SkillsDisabled(ctx)
 	repoEnabled, _ := c.sessions.SkillsEnabled(ctx)
-	return fmt.Sprint(configDisabled, repoDisabled, repoEnabled)
+	return fmt.Sprint(configDisabled, repoDisabled, repoEnabled, c.memoryKey())
 }
 
 // refreshSkillPrompt rebuilds the agent's system prompt when the skill
-// toggles changed since it was last built, so a toggle applies from the
-// next turn. Otherwise the prompt is left alone, keeping the provider's
-// prompt cache warm.
+// toggles or the memory index changed since it was last built, so a
+// toggle or a saved memory applies from the next turn. Otherwise the
+// prompt is left alone, keeping the provider's prompt cache warm.
 func (c *coordinator) refreshSkillPrompt(ctx context.Context, agent SessionAgent, name string) error {
 	p, ok := c.prompts[name]
 	if !ok {
@@ -1041,6 +1047,7 @@ func (c *coordinator) buildAgentWithModels(ctx context.Context, ready *errgroup.
 		RunComplete:          c.runComplete,
 		Hooks:                c.hookRunner,
 		titles:               &c.titles,
+		OnSummarized:         c.onSummarized(isSubAgent),
 	})
 
 	// The readiness goroutines below perform one-time setup — building the
@@ -1100,6 +1107,10 @@ func (c *coordinator) effectiveToolNames(agentCfg config.Agent, isSubAgent bool)
 			// Nothing to describe with until the vision slot is set.
 			_, ok := c.visionModel()
 			return !ok
+		case tools.MemoryToolName:
+			// The memory is the main agent's; subagents neither see the
+			// index nor write to it.
+			return isSubAgent || !c.cfg.Config().Options.MemoryEnabled()
 		}
 		return false
 	})
@@ -1182,6 +1193,12 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 		tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, c.skillTracker, c.cfg.WorkingDir(), c.cfg.Config().Options.SkillsPaths...),
 		tools.NewWriteTool(c.lspManager, writePerms, c.history, c.filetracker, c.cfg.WorkingDir()),
 	)
+
+	if slices.Contains(allowed, tools.MemoryToolName) {
+		if store := c.memoryStore(); store != nil {
+			allTools = append(allTools, tools.NewMemoryTool(store))
+		}
+	}
 
 	// Interactive-only, and never given to subagents; effectiveToolNames
 	// is what decides both.

@@ -258,6 +258,8 @@ type sessionAgent struct {
 	notes *csync.Map[string, []string]
 	// titles tracks in-flight title generation so CancelAll can drain it.
 	titles *titleTracker
+	// onSummarized runs after a session is compacted. Nil runs nothing.
+	onSummarized func(sessionID string)
 
 	// dispatchMu holds a per-session mutex that serializes the
 	// accepted -> (cancel-on-entry | queued | active) transition in
@@ -319,6 +321,9 @@ type SessionAgentOptions struct {
 	Hooks *hooks.Runner
 	// titles is shared by a coordinator's agents so one drain covers all.
 	titles *titleTracker
+	// OnSummarized runs after a session is compacted, manually or
+	// automatically. Nil runs nothing.
+	OnSummarized func(sessionID string)
 }
 
 func NewSessionAgent(
@@ -343,6 +348,7 @@ func NewSessionAgent(
 		notes:                csync.NewMap[string, []string](),
 		activeRequests:       csync.NewMap[string, *activeCancel](),
 		titles:               cmp.Or(opts.titles, new(titleTracker)),
+		onSummarized:         opts.OnSummarized,
 		dispatchMu:           csync.NewMap[string, *sync.Mutex](),
 		acceptedRuns:         csync.NewMap[string, int](),
 		cancelMark:           csync.NewMap[string, uint64](),
@@ -1702,6 +1708,9 @@ func (a *sessionAgent) summarize(ctx context.Context, largeModel Model, sessionI
 		return err
 	}
 	a.hooks.Run(ctx, hooks.Event{Name: hooks.EventPostCompact, SessionID: sessionID, Trigger: trigger})
+	if a.onSummarized != nil {
+		a.onSummarized(sessionID)
+	}
 
 	// Release the active request before processing queued messages so that
 	// Run() does not see the session as busy.

@@ -543,6 +543,29 @@
       },
       "type": "object"
     },
+    "MemoryOptions": {
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Give the agent a personal memory for this project: an index of memories in the system prompt and the memory tool to read and write them.",
+          "default": true
+        },
+        "auto_extract": {
+          "type": "boolean",
+          "description": "Save memories automatically from finished conversations using the small model.",
+          "default": true
+        },
+        "directory": {
+          "type": "string",
+          "description": "Directory holding this project's memories. Defaults to a per-project directory under Crush's global data directory. Relative paths are resolved against the working directory.",
+          "examples": [
+            "~/notes/crush-memory"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "Model": {
       "properties": {
         "id": {
@@ -827,6 +850,10 @@
         "sandbox": {
           "$ref": "#/$defs/SandboxOptions",
           "description": "Opt-in bubblewrap sandbox for commands the agent runs (Linux only)."
+        },
+        "memory": {
+          "$ref": "#/$defs/MemoryOptions",
+          "description": "Personal per-project memory: facts the agent keeps across sessions, stored outside the repository."
         }
       },
       "additionalProperties": false,

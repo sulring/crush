@@ -40,6 +40,9 @@ import (
 //	option pinentry-cache-timeout 300
 //	option coreutils turtle
 //	option experimental client-server true
+//	option memory enabled false
+//	option memory auto-extract false
+//	option memory directory ~/notes/crush-memory
 //
 // Boolean shortcuts: for boolean fields, omitting the value sets it to true.
 func handleOption(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -59,6 +62,9 @@ func handleOption(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	}
 	if key == "experimental" {
 		return optionExperimental(o, args, stderr)
+	}
+	if key == "memory" {
+		return optionMemory(o, args, stderr)
 	}
 
 	if key == "prompt" {
@@ -357,6 +363,37 @@ func optionExperimental(options map[string]any, args []string, stderr io.Writer)
 	}
 
 	slog.Info("Experimental option set in shell config", "key", key, "value", value)
+	return nil
+}
+
+// optionMemory implements "option memory <key> <value>" for the personal
+// memory settings under options.memory.
+func optionMemory(options map[string]any, args []string, stderr io.Writer) error {
+	if len(args) != 4 {
+		return usage(stderr, "usage: option memory <enabled|auto-extract|directory> <value>")
+	}
+
+	key := args[2]
+	value := args[3]
+	mem := childMap(options, "memory")
+
+	switch key {
+	case "enabled", "auto-extract":
+		parsed, err := parseBool(value)
+		if err != nil {
+			return usage(stderr, fmt.Sprintf("option memory %s expects true/false, got %q", key, value))
+		}
+		mem[strings.ReplaceAll(key, "-", "_")] = parsed
+	case "directory":
+		if value == "" {
+			return usage(stderr, "option memory directory requires a value")
+		}
+		mem["directory"] = value
+	default:
+		return usage(stderr, fmt.Sprintf("option memory: unknown key %q", key))
+	}
+
+	slog.Info("Memory option set in shell config", "key", key, "value", value)
 	return nil
 }
 

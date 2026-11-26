@@ -513,7 +513,7 @@ func (s *runStream) handle(ev any, stopSpinner func()) (done bool, err error) {
 		return true, nil
 
 	case pubsub.Event[proto.AgentEvent]:
-		if e.Payload.Error == nil {
+		if e.Payload.Error == nil || e.Payload.Type == proto.AgentEventTypeMemorySaved {
 			return false, nil
 		}
 		// Attribute the error to our run before treating it as

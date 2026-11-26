@@ -319,6 +319,8 @@ func NewToolMessageItem(
 		item = NewSymbolsToolMessageItem(sty, toolCall, result, canceled)
 	case tools.LSPRestartToolName:
 		item = NewLSPRestartToolMessageItem(sty, toolCall, result, canceled)
+	case tools.MemoryToolName:
+		item = NewMemoryToolMessageItem(sty, toolCall, result, canceled)
 	default:
 		if IsDockerMCPTool(toolCall.Name) {
 			item = NewDockerMCPToolMessageItem(sty, toolCall, result, canceled)
@@ -2012,6 +2014,8 @@ func prettifyToolName(name string) string {
 		return "Sourcegraph"
 	case tools.TodosToolName:
 		return "To-Do"
+	case tools.MemoryToolName:
+		return "Memory"
 	case tools.ViewToolName:
 		return "View"
 	case tools.WriteToolName:

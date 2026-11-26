@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/crush/internal/gitutil"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/lsp"
+	"github.com/charmbracelet/crush/internal/memory"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/oauth"
 	"github.com/charmbracelet/crush/internal/permission"
@@ -596,6 +597,26 @@ func (w *AppWorkspace) JobKill(ctx context.Context, id string) error {
 // JobSetNotify turns a background job's exit report on or off.
 func (w *AppWorkspace) JobSetNotify(_ context.Context, id string, notify bool) error {
 	return w.app.JobSetNotify(id, notify)
+}
+
+// MemoryList lists the project's personal memories.
+func (w *AppWorkspace) MemoryList(context.Context) ([]memory.Memory, error) {
+	return w.app.MemoryList()
+}
+
+// MemoryGet returns one memory.
+func (w *AppWorkspace) MemoryGet(_ context.Context, name string) (memory.Memory, error) {
+	return w.app.MemoryGet(name)
+}
+
+// MemoryWrite creates or replaces a memory on the user's behalf.
+func (w *AppWorkspace) MemoryWrite(_ context.Context, m memory.Memory) (memory.Memory, error) {
+	return w.app.MemoryWrite(m)
+}
+
+// MemoryDelete removes a memory.
+func (w *AppWorkspace) MemoryDelete(_ context.Context, name string) error {
+	return w.app.MemoryDelete(name)
 }
 
 // SkillsDisabled returns the skills disabled for this repository.

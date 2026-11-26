@@ -12,6 +12,9 @@ const (
 	AgentEventTypeError     AgentEventType = "error"
 	AgentEventTypeResponse  AgentEventType = "response"
 	AgentEventTypeSummarize AgentEventType = "summarize"
+	// AgentEventTypeMemorySaved reports that automatic extraction saved
+	// memories. Its Error field carries the summary text, not a failure.
+	AgentEventTypeMemorySaved AgentEventType = "memory_saved"
 )
 
 // MarshalText implements the [encoding.TextMarshaler] interface.

@@ -353,8 +353,36 @@ func (app *App) RunCompletions() *pubsub.Broker[notify.RunComplete] {
 // is nil-safe. Call this whenever the active session changes (load,
 // new, or select).
 func (app *App) ReportCurrentSession(sessionID string) {
-	app.currentSessionID.Store(sessionID)
+	prev, _ := app.currentSessionID.Swap(sessionID).(string)
 	app.herdrClient.SetSessionID(sessionID)
+	if prev != "" && prev != sessionID {
+		app.SessionLeft(prev)
+	}
+}
+
+// SessionLeft tells the app the user moved away from a session, to a new
+// one, another one, or the landing screen. The conversation is likely
+// done, so memories are extracted from it in the background.
+func (app *App) SessionLeft(sessionID string) {
+	if mx, ok := app.Agent().(agent.MemoryExtractor); ok {
+		mx.ExtractMemoriesAsync(sessionID)
+	}
+}
+
+// memoryShutdownBudget bounds how long quitting waits for memory
+// extraction.
+const memoryShutdownBudget = 10 * time.Second
+
+// finishMemories runs the memory extraction still due before the app
+// shuts down, within memoryShutdownBudget.
+func (app *App) finishMemories() {
+	mx, ok := app.Agent().(agent.MemoryExtractor)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), memoryShutdownBudget)
+	defer cancel()
+	mx.FinishMemories(ctx)
 }
 
 // RunNonInteractive runs the application in non-interactive mode with the
@@ -1027,6 +1055,11 @@ func (app *App) Shutdown() {
 		coord.CancelAll()
 	}
 	app.fireSessionEnd()
+
+	// Extract memories from the sessions worked in, while the database
+	// and providers are still available. It has its own time budget, so
+	// it runs before the shared shutdown deadline starts.
+	app.finishMemories()
 
 	// Shared shutdown context for all timeout-bounded cleanup.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

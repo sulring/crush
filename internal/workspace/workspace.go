@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/lsp"
+	"github.com/charmbracelet/crush/internal/memory"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/oauth"
 	"github.com/charmbracelet/crush/internal/permission"
@@ -301,6 +302,14 @@ type Workspace interface {
 	JobOutput(ctx context.Context, id string, tailBytes int) (shell.JobOutput, error)
 	JobKill(ctx context.Context, id string) error
 	JobSetNotify(ctx context.Context, id string, notify bool) error
+
+	// Personal memory (lives with the agent: server-side in client mode)
+	MemoryList(ctx context.Context) ([]memory.Memory, error)
+	MemoryGet(ctx context.Context, name string) (memory.Memory, error)
+	// MemoryWrite creates or replaces a memory on the user's behalf; it
+	// is stored with source user.
+	MemoryWrite(ctx context.Context, m memory.Memory) (memory.Memory, error)
+	MemoryDelete(ctx context.Context, name string) error
 
 	// Events
 	Subscribe(program *tea.Program)

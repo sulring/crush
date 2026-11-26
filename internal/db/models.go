@@ -34,6 +34,12 @@ type McpEnabledServer struct {
 	Name string `json:"name"`
 }
 
+type MemoryExtraction struct {
+	SessionID     string `json:"session_id"`
+	LastMessageID string `json:"last_message_id"`
+	ExtractedAt   int64  `json:"extracted_at"`
+}
+
 type Message struct {
 	ID                      string          `json:"id"`
 	SessionID               string          `json:"session_id"`

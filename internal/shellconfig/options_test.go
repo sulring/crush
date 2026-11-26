@@ -225,6 +225,31 @@ option experimental server-detach-grace 5
 	require.Error(t, err)
 }
 
+func TestOption_Memory(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "crushrc")
+	jsonBytes, err := LoadShellConfig(t.Context(), path, []byte(`
+option memory enabled true
+option memory auto-extract false
+option memory directory notes/memory
+`))
+	require.NoError(t, err)
+
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(jsonBytes, &result))
+
+	mem := result["options"].(map[string]any)["memory"].(map[string]any)
+	require.Equal(t, true, mem["enabled"])
+	require.Equal(t, false, mem["auto_extract"])
+	require.Equal(t, "notes/memory", mem["directory"])
+
+	_, err = LoadShellConfig(t.Context(), path, []byte(`option memory auto-extract maybe`))
+	require.Error(t, err)
+	_, err = LoadShellConfig(t.Context(), path, []byte(`option memory bogus 1`))
+	require.Error(t, err)
+}
+
 func TestOption_BoolShorthand(t *testing.T) {
 	t.Parallel()
 

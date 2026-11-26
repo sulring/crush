@@ -638,6 +638,7 @@ Usage:
 
 Available Commands:
   reset     Clear every value from a list option
+  memory    Configure the agent's personal memory
   ui        Configure terminal UI behavior
 
 Boolean Keys:
@@ -855,6 +856,50 @@ Diagnostics (lint/typecheck) are included in tool output.
 
 A name that is not on the list above, a file that cannot be read, and a
 template Crush cannot parse all fail at startup rather than mid-conversation.
+
+#### `option memory`
+
+Configure the agent's personal memory: things it keeps across sessions that
+the code cannot tell it, such as your preferences and corrections, decisions
+and their reasons, gotchas, and where unfinished work stands. Memory is
+personal and lives outside the repository, unlike `AGENTS.md`, which is
+shared with the team.
+
+```text
+Usage:
+  option memory <key> <value>
+
+Available Keys:
+  enabled bool        give the main agent a memory: an index of saved
+                      memories in its system prompt and the memory tool
+                      to read, save, and delete them (default true)
+  auto-extract bool   save memories automatically when you leave a
+                      session, quit, or a conversation is summarized,
+                      using the small model (default true)
+  directory string    where this project's memories live (default: a
+                      per-project directory under Crush's global data
+                      directory, such as ~/.local/share/crush/memory/
+                      <project>-<hash>); relative paths resolve against
+                      the working directory
+```
+
+```bash
+option memory auto-extract false
+option memory directory ~/notes/crush-memory/my-project
+```
+
+Each memory is a Markdown file with YAML frontmatter (`name`,
+`description`, `type`, `source`, `created`, `updated`), next to a
+`MEMORY.md` index Crush rewrites on every change. Linked Git worktrees share
+the main checkout's memories. Browse, read, edit, and delete memories from
+the "Memory" entry in the command palette, which also toggles automatic
+saving. Automatic extraction only reads what you typed and what the agent
+replied, never tool output or fetched web content, and a filter rejects
+anything that looks like a secret.
+
+Disabling the `memory` tool with `disabled_tools` also removes the index
+from the prompt. The `memory` JSON key under `options` takes the same
+fields (`enabled`, `auto_extract`, `directory`).
 
 #### `option ui`
 

@@ -100,6 +100,16 @@ func (m *mockSessionService) SkillsEnabled(context.Context) ([]string, error) {
 	return nil, nil
 }
 
+func (m *mockSessionService) AddCost(context.Context, string, float64) error { return nil }
+
+func (m *mockSessionService) MemoryWatermark(context.Context, string) (string, error) {
+	return "", nil
+}
+
+func (m *mockSessionService) SetMemoryWatermark(context.Context, string, string) error {
+	return nil
+}
+
 func (m *mockSessionService) CreateAgentToolSessionID(messageID, toolCallID string) string {
 	return fmt.Sprintf("%s$$%s", messageID, toolCallID)
 }

@@ -81,3 +81,8 @@ WHERE id = ?;
 -- name: DeleteSession :exec
 DELETE FROM sessions
 WHERE id = ?;
+
+-- name: AddSessionCost :exec
+UPDATE sessions
+SET cost = cost + ?
+WHERE id = ?;

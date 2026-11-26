@@ -35,6 +35,10 @@ type Prompt struct {
 	// Build time: which skills the repository disabled and which it
 	// re-enabled over the config. Nil means no overrides.
 	skillOverrides func(ctx context.Context) (disabled, enabled []string)
+
+	// memory reports, at Build time, whether the personal memory is on
+	// and its index. Nil means the prompt has no memory.
+	memory func(ctx context.Context) (enabled bool, index string)
 }
 
 type PromptDat struct {
@@ -53,6 +57,11 @@ type PromptDat struct {
 	// ToolNames are the tools the agent is actually given, which is not
 	// always its whole configured set: some tools depend on the run mode.
 	ToolNames []string
+	// MemoryEnabled reports whether the agent has a personal memory, and
+	// MemoryIndex lists its memories, one line each. The index is empty
+	// when there are no memories yet.
+	MemoryEnabled bool
+	MemoryIndex   string
 }
 
 type ContextFile struct {
@@ -110,6 +119,14 @@ func WithSkillOverrides(disabled, enabled func(ctx context.Context) []string) Op
 			}
 			return d, e
 		}
+	}
+}
+
+// WithMemory supplies the personal memory state, evaluated when the prompt
+// is built: whether memory is on, and the index to show.
+func WithMemory(fn func(ctx context.Context) (enabled bool, index string)) Option {
+	return func(p *Prompt) {
+		p.memory = fn
 	}
 }
 
@@ -286,6 +303,9 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 		AvailSkillXML: availSkillXML,
 		CanWrite:      p.canWrite,
 		ToolNames:     p.toolNames,
+	}
+	if p.memory != nil {
+		data.MemoryEnabled, data.MemoryIndex = p.memory(ctx)
 	}
 	if isGit {
 		var err error

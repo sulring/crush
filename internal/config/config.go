@@ -597,6 +597,45 @@ type Options struct {
 	Experimental         *ExperimentalOptions `json:"experimental,omitempty" jsonschema:"description=Experimental features. They are unfinished and may change or be removed in any release."`
 	Coreutils            CoreutilsMode        `json:"coreutils,omitempty" jsonschema:"description=How core utilities run in Crush shells.,enum=turtle,enum=system,enum=auto,enum=off,default=auto"`
 	Sandbox              *SandboxOptions      `json:"sandbox,omitempty" jsonschema:"description=Opt-in bubblewrap sandbox for commands the agent runs (Linux only)."`
+	Memory               *MemoryOptions       `json:"memory,omitempty" jsonschema:"description=Personal per-project memory: facts the agent keeps across sessions\\, stored outside the repository."`
+}
+
+// MemoryOptions configures the agent's personal per-project memory.
+type MemoryOptions struct {
+	Enabled     *bool  `json:"enabled,omitempty" jsonschema:"description=Give the agent a personal memory for this project: an index of memories in the system prompt and the memory tool to read and write them.,default=true"`
+	AutoExtract *bool  `json:"auto_extract,omitempty" jsonschema:"description=Save memories automatically from finished conversations using the small model.,default=true"`
+	Directory   string `json:"directory,omitempty" jsonschema:"description=Directory holding this project's memories. Defaults to a per-project directory under Crush's global data directory. Relative paths are resolved against the working directory.,example=~/notes/crush-memory"`
+}
+
+// GetDirectory returns the configured memory directory, or "" for the
+// default.
+func (m *MemoryOptions) GetDirectory() string {
+	if m == nil {
+		return ""
+	}
+	return m.Directory
+}
+
+// MemoryEnabled reports whether the personal memory is on. It is on by
+// default.
+func (o *Options) MemoryEnabled() bool {
+	if o == nil || o.Memory == nil || o.Memory.Enabled == nil {
+		return true
+	}
+	return *o.Memory.Enabled
+}
+
+// MemoryAutoExtract reports whether memories are extracted automatically
+// from finished conversations. It needs memory to be on, and is on by
+// default.
+func (o *Options) MemoryAutoExtract() bool {
+	if !o.MemoryEnabled() {
+		return false
+	}
+	if o == nil || o.Memory == nil || o.Memory.AutoExtract == nil {
+		return true
+	}
+	return *o.Memory.AutoExtract
 }
 
 // CoreutilsMode is the shell package's coreutils mode, aliased so configs
@@ -1285,6 +1324,7 @@ func allToolNames() []string {
 		"write",
 		"list_mcp_resources",
 		"read_mcp_resource",
+		"memory",
 	}
 }
 
@@ -1320,6 +1360,7 @@ func resolvePlanTools(tools []string) []string {
 		"lsp_call_hierarchy",
 		"lsp_definition",
 		"lsp_symbols",
+		"memory",
 		"question",
 		"sourcegraph",
 		"view",

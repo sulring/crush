@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -83,6 +84,13 @@ type Service interface {
 	SkillsDisabled(ctx context.Context) ([]string, error)
 	SetSkillDisabled(ctx context.Context, name string, disabled, configDisabled bool) error
 	SkillsEnabled(ctx context.Context) ([]string, error)
+	// AddCost adds the cost of a call made on the session's behalf, such
+	// as memory extraction, without touching its token counters.
+	AddCost(ctx context.Context, sessionID string, cost float64) error
+	// MemoryWatermark returns the last message automatic memory
+	// extraction read in the session, or "" when it never ran.
+	MemoryWatermark(ctx context.Context, sessionID string) (string, error)
+	SetMemoryWatermark(ctx context.Context, sessionID, messageID string) error
 
 	// Agent tool session management
 	CreateAgentToolSessionID(messageID, toolCallID string) string
@@ -260,6 +268,32 @@ func (s *service) UpdateTitleAndUsage(ctx context.Context, sessionID, title stri
 	}
 	s.publishSessionUpdate(ctx, sessionID)
 	return nil
+}
+
+// AddCost implements Service.
+func (s *service) AddCost(ctx context.Context, sessionID string, cost float64) error {
+	if cost == 0 {
+		return nil
+	}
+	if err := s.q.AddSessionCost(ctx, db.AddSessionCostParams{ID: sessionID, Cost: cost}); err != nil {
+		return err
+	}
+	s.publishSessionUpdate(ctx, sessionID)
+	return nil
+}
+
+// MemoryWatermark implements Service.
+func (s *service) MemoryWatermark(ctx context.Context, sessionID string) (string, error) {
+	id, err := s.q.GetMemoryWatermark(ctx, sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+// SetMemoryWatermark implements Service.
+func (s *service) SetMemoryWatermark(ctx context.Context, sessionID, messageID string) error {
+	return s.q.SetMemoryWatermark(ctx, db.SetMemoryWatermarkParams{SessionID: sessionID, LastMessageID: messageID})
 }
 
 // Rename updates only the title of a session without touching updated_at or

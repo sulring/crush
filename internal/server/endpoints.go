@@ -815,6 +815,45 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Fails(400, 404, 410, 500).
 			Handle(c.handlePostWorkspaceJobNotify),
 
+		apigen.Get("/v1/workspaces/{id}/memories").
+			Summary("List personal memories").
+			Description("Lists the agent's personal memories for the workspace's "+
+				"project, most recently updated first.").
+			Tags("memory").
+			PathParam("id", "Workspace ID").
+			Responds([]proto.Memory{}).
+			Fails(404, 409, 500).
+			Handle(c.handleGetWorkspaceMemories),
+
+		apigen.Get("/v1/workspaces/{id}/memories/{name}").
+			Summary("Get a personal memory").
+			Tags("memory").
+			PathParam("id", "Workspace ID").
+			PathParam("name", "Memory name").
+			Responds(proto.Memory{}).
+			Fails(400, 404, 409, 410, 500).
+			Handle(c.handleGetWorkspaceMemory),
+
+		apigen.Put("/v1/workspaces/{id}/memories/{name}").
+			Summary("Create or replace a personal memory").
+			Description("Writes the memory on the user's behalf; it is stored "+
+				"with source user.").
+			Tags("memory").
+			PathParam("id", "Workspace ID").
+			PathParam("name", "Memory name").
+			Accepts(proto.Memory{}).
+			Responds(proto.Memory{}).
+			Fails(400, 404, 409, 500).
+			Handle(c.handlePutWorkspaceMemory),
+
+		apigen.Delete("/v1/workspaces/{id}/memories/{name}").
+			Summary("Delete a personal memory").
+			Tags("memory").
+			PathParam("id", "Workspace ID").
+			PathParam("name", "Memory name").
+			Fails(400, 404, 409, 410, 500).
+			Handle(c.handleDeleteWorkspaceMemory),
+
 		apigen.Get("/v1/workspaces/{id}/skills/disabled").
 			Summary("List disabled skills").
 			Tags("skills").

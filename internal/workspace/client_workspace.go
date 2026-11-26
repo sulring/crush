@@ -23,6 +23,7 @@ import (
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/log"
 	"github.com/charmbracelet/crush/internal/lsp"
+	"github.com/charmbracelet/crush/internal/memory"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/oauth"
 	"github.com/charmbracelet/crush/internal/permission"
@@ -980,6 +981,43 @@ func (w *ClientWorkspace) JobKill(ctx context.Context, id string) error {
 // JobSetNotify turns a background job's exit report on or off.
 func (w *ClientWorkspace) JobSetNotify(ctx context.Context, id string, notify bool) error {
 	return w.client.JobSetNotify(ctx, w.workspaceID(), id, notify)
+}
+
+// MemoryList lists the project's personal memories. They live on the
+// server, next to the agent that reads them.
+func (w *ClientWorkspace) MemoryList(ctx context.Context) ([]memory.Memory, error) {
+	ms, err := w.client.MemoryList(ctx, w.workspaceID())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]memory.Memory, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, m.ToDomain())
+	}
+	return out, nil
+}
+
+// MemoryGet returns one memory.
+func (w *ClientWorkspace) MemoryGet(ctx context.Context, name string) (memory.Memory, error) {
+	m, err := w.client.MemoryGet(ctx, w.workspaceID(), name)
+	if err != nil {
+		return memory.Memory{}, err
+	}
+	return m.ToDomain(), nil
+}
+
+// MemoryWrite creates or replaces a memory on the user's behalf.
+func (w *ClientWorkspace) MemoryWrite(ctx context.Context, m memory.Memory) (memory.Memory, error) {
+	stored, err := w.client.MemoryWrite(ctx, w.workspaceID(), proto.MemoryFromDomain(m))
+	if err != nil {
+		return memory.Memory{}, err
+	}
+	return stored.ToDomain(), nil
+}
+
+// MemoryDelete removes a memory.
+func (w *ClientWorkspace) MemoryDelete(ctx context.Context, name string) error {
+	return w.client.MemoryDelete(ctx, w.workspaceID(), name)
 }
 
 func (w *ClientWorkspace) SkillsDisabled(ctx context.Context) ([]string, error) {
