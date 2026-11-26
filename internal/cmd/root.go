@@ -90,6 +90,7 @@ func init() {
 		logoutCmd,
 		schemaCmd,
 		loginCmd,
+		mcpCmd,
 		statsCmd,
 		sessionCmd,
 	)

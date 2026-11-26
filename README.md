@@ -445,6 +445,50 @@ mcp add streaming-service --type sse --url "https://example.com/mcp/sse" \
   --timeout 10 --header API-Key "$API_KEY"
 ```
 
+#### Managing MCPs from the command line
+
+The `crush mcp` command is compatible with Claude Code's `claude mcp`, so you
+can copy a `claude mcp add ...` command from a README and replace `claude`
+with `crush`:
+
+```bash
+# Add a stdio server (put the command after "--")
+crush mcp add my-server -e API_KEY=xxx -- npx -y my-mcp-server
+
+# Add a remote server
+crush mcp add --transport http github https://api.githubcopilot.com/mcp/ -H 'Authorization: Bearer $GH_PAT'
+
+# Add a remote server that signs in with OAuth (see below)
+crush mcp add --transport http --oauth linear https://mcp.linear.app/mcp
+
+# Add a server from a JSON definition
+crush mcp add-json weather '{"type":"stdio","command":"weather","args":["--units","metric"]}'
+
+# Import servers from Claude Code (.mcp.json and ~/.claude.json),
+# Claude Desktop, or any JSON file with an "mcpServers" object
+crush mcp import --dry-run
+crush mcp import --from claude-desktop -s user
+
+# Inspect and remove servers
+crush mcp list
+crush mcp get github
+crush mcp remove github
+```
+
+Use `-s, --scope` to choose where a server is stored:
+
+| Scope             | File                                       | Use                            |
+| ----------------- | ------------------------------------------ | ------------------------------ |
+| `local` (default) | `.crush/crush.json` (git-ignored)          | Private to you in this project |
+| `project`         | `crush.json` (or `.crush.json`) in the cwd | Shared with your team          |
+| `user`            | `~/.local/share/crush/crush.json`          | Available in all your projects |
+
+Values such as `$GH_PAT` are stored verbatim and expanded when the server
+starts. Unlike Claude Code, Crush only uses OAuth for servers that enable it,
+so pass `--oauth` (or `--client-id`) for servers that need you to sign in.
+Servers defined in a `crushrc` show up in `crush mcp list`, but have to be
+edited by hand.
+
 #### MCP OAuth
 
 HTTP and SSE MCP servers that require OAuth can use Crush's built-in

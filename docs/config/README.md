@@ -330,6 +330,24 @@ Usage:
   mcp rm <name>
 ```
 
+#### The `crush mcp` command
+
+The `mcp` builtin above only works inside a `crushrc`. To manage servers
+from your shell instead, use the `crush mcp` command, which mirrors Claude
+Code's `claude mcp`:
+
+```bash
+crush mcp add my-server -e API_KEY=xxx -- npx -y my-mcp-server
+crush mcp add --transport http github https://api.githubcopilot.com/mcp/ -H 'Authorization: Bearer $GH_PAT'
+crush mcp list
+crush mcp remove github
+```
+
+`crush mcp` writes JSON config: `-s local` (the default) uses
+`.crush/crush.json`, `-s project` uses `crush.json` in the current directory,
+and `-s user` uses `~/.local/share/crush/crush.json`. Servers defined in a
+`crushrc` are listed by `crush mcp list`, but have to be edited by hand.
+
 ### lsp
 
 Manage language servers.
