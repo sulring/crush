@@ -115,6 +115,10 @@ func (m *UI) updateSidebarScrollState() {
 	if subAgentSection := m.subAgentsInfo(subAgents, contentWidth, len(subAgents), true); subAgentSection != "" {
 		sections = append(sections, subAgentSection, "")
 	}
+	running := m.sessionRunningJobs()
+	if jobsSection := m.jobsInfo(running, contentWidth, len(running)); jobsSection != "" {
+		sections = append(sections, jobsSection, "")
+	}
 	sections = append(sections,
 		filesSection,
 		"",

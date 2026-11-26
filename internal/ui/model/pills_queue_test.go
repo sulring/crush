@@ -54,3 +54,13 @@ func TestExpandedPillsLeaveRoomForAttachments(t *testing.T) {
 	u.pillsExpanded = false
 	require.Equal(t, pillHeightWithBorder, u.pillsAreaHeight(), "a closed list needs no gap")
 }
+
+func TestQueueItemRendersJobReport(t *testing.T) {
+	t.Parallel()
+
+	u := newTestUI()
+	report := message.JobReport{JobID: "00C", Command: "go test ./...", Reason: "exited", ExitCode: 2, OutputTail: "FAIL\nlots"}
+	got := ansi.Strip(queueList([]string{report.PromptText()}, u.com.Styles))
+	require.Contains(t, got, "Job Report #00C exit 2 go test ./...")
+	require.Equal(t, 1, strings.Count(got, "\n")+1)
+}

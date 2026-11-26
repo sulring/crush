@@ -622,8 +622,8 @@ func ExtractMessageItems(sty *styles.Styles, msg *message.Message, toolResults m
 		if msg.Content().Hidden {
 			return nil
 		}
-		// Reconstruct shell command and subagent report items from their
-		// parts. Both are carried on user-role messages but neither is
+		// Reconstruct shell command, subagent and job report items from
+		// their parts. All are carried on user-role messages but neither is
 		// something the user typed, so they render as their own items.
 		var items []MessageItem
 		for _, part := range msg.Parts {
@@ -632,6 +632,8 @@ func ExtractMessageItems(sty *styles.Styles, msg *message.Message, toolResults m
 				items = append(items, NewShellItem(sty, p.Command, p.Output, p.ExitCode))
 			case message.SubAgentReport:
 				items = append(items, NewSubAgentReportItem(sty, p.Label, p.Model, p.Output, p.Failed))
+			case message.JobReport:
+				items = append(items, NewJobReportItem(sty, p))
 			}
 		}
 		if len(items) > 0 {

@@ -126,14 +126,17 @@ func queueList(queueItems []string, t *styles.Styles) string {
 	return strings.Join(lines, "\n")
 }
 
-// queueItem renders one queued prompt on a single line. A subagent report
-// reads like its transcript header, not the raw markup the model gets.
+// queueItem renders one queued prompt on a single line. A subagent or job
+// report reads like its transcript header, not the raw markup the model
+// gets.
 func queueItem(item string, t *styles.Styles) string {
-	report, ok := message.ParseSubAgentReportPrompt(item)
-	if !ok {
-		return t.Pills.QueueItemText.Render(singleLine(item))
+	if report, ok := message.ParseSubAgentReportPrompt(item); ok {
+		return chat.SubagentReportTitle(t, report.Label)
 	}
-	return chat.SubagentReportTitle(t, report.Label)
+	if report, ok := message.ParseJobReportPrompt(item); ok {
+		return chat.JobReportTitle(t, report)
+	}
+	return t.Pills.QueueItemText.Render(singleLine(item))
 }
 
 // singleLine collapses runs of whitespace, newlines included, so a queued

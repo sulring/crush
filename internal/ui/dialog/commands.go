@@ -537,6 +537,10 @@ func (c *Commands) defaultCommands() []*CommandItem {
 		}))
 	}
 
+	commands = append(commands, NewCommandItem(c.com.Styles, "background_jobs", "Background Jobs", "alt+j", ActionOpenDialog{
+		DialogID: JobsID,
+	}))
+
 	if c.hasTodos || c.hasQueue {
 		var label string
 		switch {
