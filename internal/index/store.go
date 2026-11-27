@@ -17,7 +17,7 @@ import (
 
 // schemaVersion identifies the database layout. A mismatch drops and
 // rebuilds the index, which is only a cache.
-const schemaVersion = 2
+const schemaVersion = 3
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -60,6 +60,24 @@ CREATE TABLE IF NOT EXISTS xref_defs (
 	data    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS xref_defs_file ON xref_defs(file_id);
+CREATE TABLE IF NOT EXISTS pages (
+	file_id     INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+	kind        TEXT NOT NULL,
+	page_id     TEXT NOT NULL,
+	title       TEXT NOT NULL,
+	breadcrumbs TEXT NOT NULL,
+	url         TEXT NOT NULL,
+	version     INTEGER NOT NULL,
+	updated     TEXT NOT NULL,
+	space       TEXT NOT NULL,
+	labels      TEXT NOT NULL,
+	markdown    TEXT NOT NULL,
+	links       TEXT NOT NULL,
+	attachments TEXT NOT NULL,
+	parent      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pages_page_id ON pages(page_id);
+CREATE INDEX IF NOT EXISTS pages_parent ON pages(parent);
 CREATE TABLE IF NOT EXISTS vectors (
 	content_hash TEXT PRIMARY KEY,
 	vec          BLOB NOT NULL,
@@ -106,7 +124,7 @@ func (s *store) init(ctx context.Context) error {
 		return nil
 	}
 	if v != "" {
-		for _, t := range []string{"chunks_fts", "chunks", "xref_facts", "xref_defs", "files", "vectors", "meta"} {
+		for _, t := range []string{"chunks_fts", "chunks", "xref_facts", "xref_defs", "pages", "files", "vectors", "meta"} {
 			if _, err := s.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+t); err != nil {
 				return fmt.Errorf("drop outdated index: %w", err)
 			}
@@ -157,6 +175,11 @@ type fileRow struct {
 	Hash     string
 	Priority int
 	Module   string
+	// Source is "code" or "docs".
+	Source string
+	// Label is what the full-text index sees as the path: a doc page's
+	// breadcrumbs and title. Empty means the path.
+	Label string
 }
 
 type chunkRow struct {
@@ -226,17 +249,25 @@ func (s *store) touchFile(ctx context.Context, f fileRow) error {
 	return err
 }
 
-// replaceFile stores a file's new chunks in place of its old ones.
-func (s *store) replaceFile(ctx context.Context, f fileRow, chunks []chunkRow, refs xref.Result) error {
+// replaceFile stores a file's new chunks in place of its old ones, with
+// its page when it is a documentation page.
+func (s *store) replaceFile(ctx context.Context, f fileRow, chunks []chunkRow, refs xref.Result, page *pageRow) error {
 	now := time.Now().Unix()
+	if f.Source == "" {
+		f.Source = sourceCode
+	}
+	label := f.Label
+	if label == "" {
+		label = f.Path
+	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var id int64
-		err := tx.QueryRowContext(ctx, `INSERT INTO files(path, size, mtime_ns, hash, priority, module, indexed_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns,
+		err := tx.QueryRowContext(ctx, `INSERT INTO files(source, path, size, mtime_ns, hash, priority, module, indexed_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(path) DO UPDATE SET source = excluded.source, size = excluded.size, mtime_ns = excluded.mtime_ns,
 				hash = excluded.hash, priority = MAX(files.priority, excluded.priority),
 				module = excluded.module, indexed_at = excluded.indexed_at
-			RETURNING id`, f.Path, f.Size, f.MtimeNS, f.Hash, f.Priority, f.Module, now).Scan(&id)
+			RETURNING id`, f.Source, f.Path, f.Size, f.MtimeNS, f.Hash, f.Priority, f.Module, now).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("store file: %w", err)
 		}
@@ -260,12 +291,17 @@ func (s *store) replaceFile(ctx context.Context, f fileRow, chunks []chunkRow, r
 				return fmt.Errorf("store chunk: %w", err)
 			}
 			cid, _ := res.LastInsertId()
-			if _, err := insFTS.ExecContext(ctx, cid, f.Path, c.Symbol, c.Body); err != nil {
+			if _, err := insFTS.ExecContext(ctx, cid, label, c.Symbol, c.Body); err != nil {
 				return fmt.Errorf("store chunk text: %w", err)
 			}
 		}
 		if err := storeRefs(ctx, tx, id, refs); err != nil {
 			return err
+		}
+		if page != nil {
+			if err := storePage(ctx, tx, id, page); err != nil {
+				return err
+			}
 		}
 		// A vector released earlier is in use again.
 		_, err = tx.ExecContext(ctx, `UPDATE vectors SET released_at = 0 WHERE released_at != 0
@@ -384,7 +420,7 @@ func deleteChunks(ctx context.Context, tx *sql.Tx, fileID, now int64) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM chunks WHERE file_id = ?", fileID); err != nil {
 		return fmt.Errorf("delete chunks: %w", err)
 	}
-	for _, t := range []string{"xref_facts", "xref_defs"} {
+	for _, t := range []string{"xref_facts", "xref_defs", "pages"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t+" WHERE file_id = ?", fileID); err != nil {
 			return err
 		}
@@ -440,7 +476,7 @@ func (s *store) clearVectors(ctx context.Context) error {
 
 func (s *store) clearAll(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, t := range []string{"chunks_fts", "chunks", "xref_facts", "xref_defs", "files", "vectors"} {
+		for _, t := range []string{"chunks_fts", "chunks", "xref_facts", "xref_defs", "pages", "files", "vectors"} {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
 				return err
 			}

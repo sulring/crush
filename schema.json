@@ -277,6 +277,46 @@
         "command"
       ]
     },
+    "IndexDocsSource": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name shown in results and used to pick the source. Defaults to the directory name.",
+          "examples": [
+            "wiki"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "Directory holding the documentation: absolute, ~/…, or relative to the working directory.",
+          "examples": [
+            "~/docs/confluence/pages"
+          ]
+        },
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Paths to leave out, as globs relative to the source directory."
+        },
+        "content_files": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "content_view.html"
+            ]
+          },
+          "type": "array",
+          "description": "Files holding a page bundle's content, in order of preference."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "path"
+      ]
+    },
     "IndexEmbeddingOptions": {
       "properties": {
         "provider": {
@@ -352,6 +392,13 @@
         "xref": {
           "$ref": "#/$defs/IndexXrefOptions",
           "description": "Cross-references between services (HTTP endpoints and calls, message publishers and listeners) behind the xref tool."
+        },
+        "docs": {
+          "items": {
+            "$ref": "#/$defs/IndexDocsSource"
+          },
+          "type": "array",
+          "description": "Documentation trees to index next to the code: Markdown or HTML files, or page bundles written by wiki crawlers (a directory per page with metadata.json and the page content). Searched with codebase_search and read with doc_page."
         }
       },
       "additionalProperties": false,

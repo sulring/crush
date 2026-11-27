@@ -17,12 +17,14 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/crush/internal/fsext"
 	"github.com/charmbracelet/crush/internal/index/chunk"
+	"github.com/charmbracelet/crush/internal/index/docs"
 	"github.com/charmbracelet/crush/internal/index/xref"
 	"github.com/charmbracelet/crush/internal/lock"
 )
@@ -68,6 +70,16 @@ type Options struct {
 	// Xref configures cross-reference extraction: disabled extractors
 	// and custom rules.
 	Xref xref.Options
+
+	// Docs makes this the index of a documentation tree rather than a
+	// project: Markdown and HTML pages, page bundles with metadata, and
+	// their text attachments, converted to Markdown and searched with
+	// their breadcrumbs.
+	Docs bool
+	// Name identifies a documentation source in results.
+	Name string
+	// ContentFiles overrides the files holding a page bundle's content.
+	ContentFiles []string
 }
 
 func (o *Options) normalize() {
@@ -123,6 +135,8 @@ type Service struct {
 	graphMu  sync.Mutex
 	graph    *xref.Graph
 	graphGen int64
+
+	layout *docs.Layout
 }
 
 // Open opens or creates the index for opts.Root. It does not scan; call
@@ -138,6 +152,12 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 		root = resolved
 	}
 	opts.Root = root
+	if opts.Docs {
+		opts.NoXref = true
+		if opts.Name == "" {
+			opts.Name = filepath.Base(root)
+		}
+	}
 	if unsafeRoot(root) {
 		return nil, ErrUnsafeRoot
 	}
@@ -155,6 +175,9 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 		wake:      make(chan struct{}, 1),
 		skipEmbed: map[string]bool{},
 		modules:   map[string]string{},
+	}
+	if opts.Docs {
+		s.layout = docs.NewLayout(root, opts.ContentFiles)
 	}
 	s.vecs.Store(newVectorSet())
 	s.changes = newChangeQueue(s.applyChanges)
@@ -195,10 +218,31 @@ func (s *Service) DBPath() string { return filepath.Join(s.opts.Dir, "index.db")
 // Root returns the indexed directory.
 func (s *Service) Root() string { return s.opts.Root }
 
+// Name returns the documentation source's name, or "code" for a
+// project's index.
+func (s *Service) Name() string {
+	if s.opts.Docs {
+		return s.opts.Name
+	}
+	return sourceCode
+}
+
+// IsDocs reports whether this is the index of a documentation source.
+func (s *Service) IsDocs() bool { return s.opts.Docs }
+
+// chunkerVersion identifies how files are turned into chunks.
+func (s *Service) chunkerVersion() string {
+	v := strconv.Itoa(chunk.Version)
+	if s.opts.Docs {
+		v += "/docs" + strconv.Itoa(docs.Version) + "/" + strings.Join(s.opts.ContentFiles, ",")
+	}
+	return v
+}
+
 // claimWriter brings the stored state in line with this process's
 // chunker and embedding setup. Only the writer changes it.
 func (s *Service) claimWriter(ctx context.Context) error {
-	if v, _ := s.store.meta(ctx, metaChunker); v != strconv.Itoa(chunk.Version) {
+	if v, _ := s.store.meta(ctx, metaChunker); v != s.chunkerVersion() {
 		// Re-chunk every file on the next scan; vectors of unchanged
 		// chunk texts are kept.
 		s.store.writeMu.Lock()
@@ -207,7 +251,7 @@ func (s *Service) claimWriter(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err := s.store.setMeta(ctx, metaChunker, strconv.Itoa(chunk.Version)); err != nil {
+		if err := s.store.setMeta(ctx, metaChunker, s.chunkerVersion()); err != nil {
 			return err
 		}
 	}
@@ -397,6 +441,8 @@ func (s *Service) Close() error {
 
 // Status describes the state of an index.
 type Status struct {
+	// Source is "code", or the name of a documentation source.
+	Source    string
 	Root      string
 	DBPath    string
 	Writer    bool
@@ -422,6 +468,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	st := Status{
+		Source:    s.Name(),
 		Root:      s.opts.Root,
 		DBPath:    s.DBPath(),
 		Writer:    s.isWriter(),

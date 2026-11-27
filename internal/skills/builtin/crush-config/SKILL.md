@@ -88,6 +88,19 @@ option index xref false              # turn cross references off
 `crush index xref --check` reports unmatched calls and payload drift and exits
 1 when it finds any.
 
+Documentation can be indexed next to the code, for `codebase_search` and the
+`doc_page` tool: Markdown or HTML trees, and page bundles from wiki crawlers (a
+directory per page with `metadata.json`, `content_view.html` or
+`content_storage.html`, `attachments/`, child page directories). Confluence
+markup is converted; credentials are masked.
+
+```bash
+option index docs wiki ~/docs/confluence/pages   # [name] <path>
+```
+
+`crush index search --source docs "<query>"` and `crush index page <id|title>`
+show what the agent sees.
+
 ## crushrc at a glance
 
 A `crushrc` is a plain Bash script executed at load time with the same embedded

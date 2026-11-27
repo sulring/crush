@@ -148,6 +148,9 @@ type XrefResult struct {
 	Facts       map[string]int
 	Approximate int
 	Disabled    bool
+	// Docs lists, for the first flows, the documentation pages that
+	// mention them.
+	Docs [][]PageRef
 }
 
 // Xref answers a cross-reference query.

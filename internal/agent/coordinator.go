@@ -171,7 +171,7 @@ type coordinator struct {
 	mainAgentName string
 	agents        map[string]SessionAgent
 	hookRunner    *hooks.Runner
-	index         *index.Service
+	index         *index.Sources
 
 	// models is shared by every agent; rebuildMu serializes rebuilds of it.
 	models    csync.Value[coordinatorModels]
@@ -263,9 +263,9 @@ type CoordinatorOptions struct {
 	ToolProgress pubsub.Publisher[tools.ToolProgress]
 	Skills       *skills.Manager
 	HookRunner   *hooks.Runner
-	// Index is the working directory's search index, or nil when it is
-	// off.
-	Index       *index.Service
+	// Index holds the working directory's search index and the
+	// documentation sources, or nil when there are none.
+	Index       *index.Sources
 	Interactive bool
 	// ShellOwner tags the background shells the bash tool starts, so the
 	// owner can stop its own shells without touching anyone else's.
@@ -322,7 +322,7 @@ func NewCoordinator(ctx context.Context, opts CoordinatorOptions) (Coordinator, 
 	}
 	c.promptTexts = promptTexts
 
-	coderPrompt, err := c.newPrompt("coder", append(c.skillOverrideOptions(), c.memoryPromptOption(), prompt.WithIndex(c.index != nil))...)
+	coderPrompt, err := c.newPrompt("coder", append(c.skillOverrideOptions(), c.memoryPromptOption(), c.indexPromptOption())...)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +342,7 @@ func NewCoordinator(ctx context.Context, opts CoordinatorOptions) (Coordinator, 
 		c.skillOverrideOptions(),
 		prompt.WithToolNames(c.effectiveToolNames(planCfg, false)),
 		c.memoryPromptOption(),
-		prompt.WithIndex(c.index != nil),
+		c.indexPromptOption(),
 	)...)
 	if err != nil {
 		return nil, err
@@ -1128,9 +1128,11 @@ func (c *coordinator) effectiveToolNames(agentCfg config.Agent, isSubAgent bool)
 			// index nor write to it.
 			return isSubAgent || !c.cfg.Config().Options.MemoryEnabled()
 		case tools.CodebaseSearchToolName:
-			return c.index == nil
+			return c.index.Empty()
 		case tools.XrefToolName:
-			return c.index == nil || !c.cfg.Config().Options.IndexXrefEnabled()
+			return c.index == nil || c.index.Code == nil || !c.cfg.Config().Options.IndexXrefEnabled()
+		case tools.DocPageToolName:
+			return c.index == nil || len(c.index.Docs) == 0
 		}
 		return false
 	})
@@ -1214,11 +1216,14 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 		tools.NewWriteTool(c.lspManager, writePerms, c.history, c.filetracker, c.cfg.WorkingDir()),
 	)
 
-	if slices.Contains(allowed, tools.CodebaseSearchToolName) && c.index != nil {
+	if slices.Contains(allowed, tools.CodebaseSearchToolName) && !c.index.Empty() {
 		allTools = append(allTools, tools.NewCodebaseSearchTool(c.index))
 	}
-	if slices.Contains(allowed, tools.XrefToolName) && c.index != nil {
+	if slices.Contains(allowed, tools.XrefToolName) && c.index != nil && c.index.Code != nil {
 		allTools = append(allTools, tools.NewXrefTool(c.index))
+	}
+	if slices.Contains(allowed, tools.DocPageToolName) && c.index != nil && len(c.index.Docs) > 0 {
+		allTools = append(allTools, tools.NewDocPageTool(c.index))
 	}
 
 	if slices.Contains(allowed, tools.MemoryToolName) {
@@ -2302,4 +2307,18 @@ func resolveSandbox(cfg *config.ConfigStore) *shell.Sandbox {
 			"writable_paths", sandbox.WritablePaths())
 	}
 	return sandbox
+}
+
+// indexPromptOption tells prompts which search tools exist: the project
+// index, cross-references, and the documentation sources by name.
+func (c *coordinator) indexPromptOption() prompt.Option {
+	if c.index.Empty() {
+		return prompt.WithIndex(prompt.IndexInfo{})
+	}
+	return prompt.WithIndex(prompt.IndexInfo{
+		Search: true,
+		Code:   c.index.Code != nil,
+		Xref:   c.index.Code != nil && c.cfg.Config().Options.IndexXrefEnabled(),
+		Docs:   c.index.DocNames(),
+	})
 }

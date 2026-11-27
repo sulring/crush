@@ -64,11 +64,14 @@ If the user asks how to approach something, explain rather than implement.
 - Prefer tools over guessing whenever they can reduce uncertainty.
 - Use absolute paths for file operations.
 - Prefer the LSP tools when available: `lsp_replace_symbol` and `lsp_rename` avoid text-matching failures, and `lsp_definition`, `lsp_symbols`, and `lsp_call_hierarchy` are more precise than grep for code navigation.
-{{- if .IndexEnabled}}
+{{- if .IndexCode}}
 - To find where something is done when you do not know its names, start with `codebase_search` (it searches by meaning across the whole working directory); use grep once you know the exact identifier.
-{{- if .Config.Options.IndexXrefEnabled}}
+{{- end}}
+{{- if .IndexXref}}
 - For connections between services (REST endpoints and their callers, message publishers and listeners), use `xref` to find both sides at once, and `xref` with check: true to look for calls and messages that lead nowhere or payload classes that disagree.
 {{- end}}
+{{- if .DocSources}}
+- Project documentation is indexed ({{range $i, $d := .DocSources}}{{if $i}}, {{end}}{{$d}}{{end}}). For how a feature is meant to work, conventions and background, search it with `codebase_search` (source: docs) and read whole pages with `doc_page`. Docs can be outdated: when they disagree with the code, the code is what runs; say so when it matters.
 {{- end}}
 - Use the `fetch` or `agentic_fetch` tools for web content, not `curl` in bash.
 - Avoid interactive commands; use non-interactive flags (`npm init -y`).

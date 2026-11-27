@@ -1,0 +1,4 @@
+{
+  "title": "Ops Dashboard",
+  "query": "FROM logs-* | WHERE access.url LIKE \"/api/feed/*\""
+}

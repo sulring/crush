@@ -610,6 +610,15 @@ type IndexOptions struct {
 	Exclude     []string               `json:"exclude,omitempty" jsonschema:"description=Extra paths to leave out\\, as globs relative to the working directory. .gitignore and .crushignore are honored already.,example=**/generated/**"`
 	Embedding   *IndexEmbeddingOptions `json:"embedding,omitempty" jsonschema:"description=Embedding model for semantic search. Without one the index is keyword-only."`
 	Xref        *IndexXrefOptions      `json:"xref,omitempty" jsonschema:"description=Cross-references between services (HTTP endpoints and calls\\, message publishers and listeners) behind the xref tool."`
+	Docs        []IndexDocsSource      `json:"docs,omitempty" jsonschema:"description=Documentation trees to index next to the code: Markdown or HTML files\\, or page bundles written by wiki crawlers (a directory per page with metadata.json and the page content). Searched with codebase_search and read with doc_page."`
+}
+
+// IndexDocsSource is a documentation tree to index.
+type IndexDocsSource struct {
+	Name         string   `json:"name,omitempty" jsonschema:"description=Name shown in results and used to pick the source. Defaults to the directory name.,example=wiki"`
+	Path         string   `json:"path" jsonschema:"description=Directory holding the documentation: absolute\\, ~/…\\, or relative to the working directory.,example=~/docs/confluence/pages"`
+	Exclude      []string `json:"exclude,omitempty" jsonschema:"description=Paths to leave out\\, as globs relative to the source directory."`
+	ContentFiles []string `json:"content_files,omitempty" jsonschema:"description=Files holding a page bundle's content\\, in order of preference.,example=content_view.html"`
 }
 
 // IndexXrefOptions configures cross-reference extraction.
@@ -1397,6 +1406,7 @@ func allToolNames() []string {
 		"memory",
 		"codebase_search",
 		"xref",
+		"doc_page",
 	}
 }
 
@@ -1409,7 +1419,7 @@ func resolveAllowedTools(allTools []string, disabledTools []string) []string {
 }
 
 func resolveReadOnlyTools(tools []string) []string {
-	readOnlyTools := []string{"codebase_search", "describe_image", "glob", "grep", "ls", "lsp_call_hierarchy", "lsp_definition", "lsp_symbols", "sourcegraph", "view", "xref"}
+	readOnlyTools := []string{"codebase_search", "describe_image", "doc_page", "glob", "grep", "ls", "lsp_call_hierarchy", "lsp_definition", "lsp_symbols", "sourcegraph", "view", "xref"}
 	// filter to only include tools that are in allowedtools (include mode)
 	return filterSlice(tools, readOnlyTools, true)
 }
@@ -1427,6 +1437,7 @@ func resolvePlanTools(tools []string) []string {
 		"agent_stop",
 		"codebase_search",
 		"describe_image",
+		"doc_page",
 		"glob",
 		"grep",
 		"ls",

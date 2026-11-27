@@ -149,3 +149,28 @@ func TestEmbeddingText(t *testing.T) {
 	got := EmbeddingText("a/b.go", Chunk{Symbol: "func f()", Text: "body"})
 	require.Equal(t, "a/b.go\nfunc f()\n\nbody", got)
 }
+
+func TestSplitWideTablesRepeatHeader(t *testing.T) {
+	t.Parallel()
+	var b strings.Builder
+	b.WriteString("# Params\n\nIntro.\n\n| Name | Description |\n| --- | --- |\n")
+	for i := range 12 {
+		fmt.Fprintf(&b, "| param%d | %s |\n", i, strings.Repeat("long text ", 50))
+	}
+	b.WriteString("\nAfter the table.\n")
+	chunks := Split("page.md", []byte(b.String()))
+	require.Greater(t, len(chunks), 2)
+	for i, c := range chunks {
+		require.Equal(t, "Params", c.Symbol)
+		if i > 0 && strings.Contains(c.Text, "| param") {
+			require.True(t, strings.HasPrefix(c.Text, "| Name | Description |\n| --- | --- |\n"), c.Text[:40])
+		}
+	}
+	// Every row is in exactly one chunk.
+	var rows int
+	for _, c := range chunks {
+		rows += strings.Count(c.Text, "| param")
+	}
+	require.Equal(t, 12, rows)
+	require.Contains(t, chunks[len(chunks)-1].Text, "After the table.")
+}

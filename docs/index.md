@@ -204,12 +204,84 @@ payload drift, and exits 1 when it finds any. `--include-unused` adds
 endpoints and queues nothing in the working directory uses (often fine:
 external clients).
 
+## Documentation sources
+
+Documentation outside the code (a wiki, a Confluence crawl, a Markdown
+handbook) can be indexed next to it. The agent then finds it with
+`codebase_search` (results in their own section, or `source: docs` for
+documentation only) and reads whole pages with `doc_page`:
+
+```bash
+option index docs wiki ~/docs/confluence/pages   # name, path
+option index docs ./handbook                      # named after the directory
+```
+
+```json
+{
+  "options": {
+    "index": {
+      "docs": [
+        { "name": "wiki", "path": "~/docs/confluence/pages", "exclude": ["Archive_*/**"] }
+      ]
+    }
+  }
+}
+```
+
+Each source has its own index under Crush's cache directory, keyed by its
+path, so projects pointing at the same documentation share it. It uses the
+project's embedding model, is scanned when Crush starts, and re-converts only
+pages that changed: a fresh crawl of a wiki re-embeds only what was edited.
+
+A source can hold:
+
+- **Markdown and HTML files.** One page per file. The title comes from front
+  matter (`title`, `url`, `updated`, `tags`), the first heading, or the file
+  name; folders give the breadcrumbs. HTML keeps its `<main>` or `<article>`.
+- **Page bundles**, as wiki crawlers write them: a directory per page with a
+  `metadata.json`, the page content, an `attachments/` directory and child
+  page directories at any depth (`children/` is common):
+
+  ```
+  Space_Home_123/
+    metadata.json          {"id", "title", "url", "version", "updated", "space", "labels", "attachments"}
+    content_view.html      rendered page (preferred)
+    content_storage.html   Confluence storage format (fallback)
+    attachments/
+    children/Child_456/…
+  ```
+
+  Every `metadata.json` field is optional. `version` may be a number or
+  Confluence's `{"number": 7}`; attachments are matched to saved files even
+  when the crawler changed their names. `content_files` lists the content
+  file names to look for, in order, if yours differ.
+
+Confluence markup, rendered (`body.view`) or in storage format
+(`body.storage`), becomes plain Markdown: code blocks, tables, panels as
+quotes (`> **Warning:**`), expand sections and Jira keys stay; navigation
+macros (child page lists, tables of contents) and icons go. Text attachments
+(JSON, XML, YAML, SQL, scripts…) are searchable as part of their page;
+draw.io diagrams contribute their labels. Images are listed, not read.
+
+Before anything is stored or sent to the embedding model, credentials in the
+text are masked: private keys, authorization headers, passwords in URLs,
+well-known token formats, and values of keys named like credentials
+(`password: …`, `clientSecret=…`). References such as `${DB_PASSWORD}` stay.
+
+Documentation and code are linked both ways. `doc_page` lists the code files
+naming what a page describes (identifiers, routes, queue names it mentions),
+and `xref` lists the pages mentioning a connection's route, queue or payload
+class. Docs can be outdated; the agent is told to trust the code when they
+disagree.
+
 ## Command line
 
 ```bash
-crush index status                         # size, embedding progress, path
-crush index sync                           # update now and embed everything pending
+crush index status [--source wiki]         # size, embedding progress, path (every index)
+crush index sync [--source docs]           # update now and embed everything pending
 crush index search "how are slots validated" --path api
+crush index search --source docs "time zone of the date filter"
+crush index page 662745396                 # a doc page as the agent reads it (ID, title, "Parent › Title")
 crush index rebuild [--vectors]            # start over, or recompute only vectors
 crush index xref "GET /api/schedules/{id}" # both ends of a connection
 crush index xref ScheduleUpdated           # by payload, class, handler, queue, file:line

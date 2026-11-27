@@ -8,10 +8,13 @@ import (
 	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/crush/internal/config"
+	"github.com/charmbracelet/crush/internal/filepathext"
+	"github.com/charmbracelet/crush/internal/home"
 	"github.com/charmbracelet/crush/internal/index/xref"
 )
 
@@ -38,7 +41,9 @@ func DefaultDir(root string) string {
 
 var unsafeNameChars = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
-// OptionsFromConfig builds index options from Crush's configuration.
+// OptionsFromConfig builds the project index's options from Crush's
+// configuration. An embedding misconfiguration is returned as an error
+// along with options usable for keyword search.
 func OptionsFromConfig(store *config.ConfigStore) (Options, error) {
 	cfg := store.Config()
 	root := store.WorkingDir()
@@ -52,7 +57,13 @@ func OptionsFromConfig(store *config.ConfigStore) (Options, error) {
 	}
 	opts.MaxFiles = io.MaxFiles
 	opts.MaxFileSize = io.MaxFileSize
-	opts.Exclude = io.Exclude
+	opts.Exclude = slices.Clone(io.Exclude)
+	// Documentation inside the project is indexed as documentation only.
+	for _, d := range io.Docs {
+		if rel, err := filepath.Rel(root, docsPath(root, d.Path)); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			opts.Exclude = append(opts.Exclude, filepath.ToSlash(rel))
+		}
+	}
 	opts.NoXref = !cfg.Options.IndexXrefEnabled()
 	if x := io.Xref; x != nil && !opts.NoXref {
 		opts.Xref.Disabled = x.DisabledExtractors
@@ -65,28 +76,85 @@ func OptionsFromConfig(store *config.ConfigStore) (Options, error) {
 			opts.Xref.Rules = append(opts.Xref.Rules, rule)
 		}
 	}
+	err := embeddingFromConfig(store, &opts)
+	return opts, err
+}
 
-	e := io.Embedding
+// DocsOptionsFromConfig builds the options of each documentation source.
+// They share the project's embedding model.
+func DocsOptionsFromConfig(store *config.ConfigStore) ([]Options, error) {
+	cfg := store.Config()
+	io := cfg.Options.Index
+	if io == nil || len(io.Docs) == 0 {
+		return nil, nil
+	}
+	var base Options
+	err := embeddingFromConfig(store, &base)
+	if err != nil {
+		base.Embedder = nil
+	}
+	var out []Options
+	seen := map[string]bool{}
+	for _, d := range io.Docs {
+		if strings.TrimSpace(d.Path) == "" {
+			continue
+		}
+		root := docsPath(store.WorkingDir(), d.Path)
+		name := strings.TrimSpace(d.Name)
+		if name == "" {
+			name = filepath.Base(root)
+		}
+		if seen[strings.ToLower(name)] {
+			slog.Warn("Skipping documentation source with a duplicate name", "name", name, "path", d.Path)
+			continue
+		}
+		seen[strings.ToLower(name)] = true
+		o := base
+		o.Root = root
+		o.Dir = DefaultDir(root)
+		o.Docs = true
+		o.NoXref = true
+		o.Name = name
+		o.Exclude = d.Exclude
+		o.ContentFiles = d.ContentFiles
+		o.MaxFiles = io.MaxFiles
+		o.MaxFileSize = io.MaxFileSize
+		out = append(out, o)
+	}
+	return out, err
+}
+
+func docsPath(workingDir, p string) string {
+	return filepath.Clean(filepathext.SmartJoin(workingDir, home.Long(strings.TrimSpace(p))))
+}
+
+// embeddingFromConfig sets the embedding model of opts.
+func embeddingFromConfig(store *config.ConfigStore, opts *Options) error {
+	cfg := store.Config()
+	if cfg.Options.Index == nil {
+		return nil
+	}
+	e := cfg.Options.Index.Embedding
 	if e == nil || e.Provider == "" {
-		return opts, nil
+		return nil
 	}
 	if e.Model == "" {
-		return opts, fmt.Errorf("options.index.embedding: model is required")
+		return fmt.Errorf("options.index.embedding: model is required")
 	}
 	pc, ok := cfg.Providers.Get(e.Provider)
 	if !ok {
-		return opts, fmt.Errorf("options.index.embedding: unknown provider %q", e.Provider)
+		return fmt.Errorf("options.index.embedding: unknown provider %q", e.Provider)
 	}
 	baseURL, err := store.Resolve(pc.BaseURL)
 	if err != nil {
-		return opts, fmt.Errorf("options.index.embedding: resolve base_url of %q: %w", e.Provider, err)
+		return fmt.Errorf("options.index.embedding: resolve base_url of %q: %w", e.Provider, err)
 	}
 	if baseURL == "" {
-		return opts, fmt.Errorf("options.index.embedding: provider %q has no base_url", e.Provider)
+		return fmt.Errorf("options.index.embedding: provider %q has no base_url", e.Provider)
 	}
 	apiKey, err := store.Resolve(pc.APIKey)
 	if err != nil {
-		return opts, fmt.Errorf("options.index.embedding: resolve api_key of %q: %w", e.Provider, err)
+		return fmt.Errorf("options.index.embedding: resolve api_key of %q: %w", e.Provider, err)
 	}
 	headers := maps.Clone(pc.ExtraHeaders)
 	for k, v := range headers {
@@ -113,5 +181,5 @@ func OptionsFromConfig(store *config.ConfigStore) (Options, error) {
 	opts.EmbeddingID = strings.Join([]string{
 		strings.TrimRight(baseURL, "/"), e.Model, strconv.Itoa(e.Dimensions),
 	}, "|")
-	return opts, nil
+	return nil
 }

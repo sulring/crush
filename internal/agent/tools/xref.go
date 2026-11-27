@@ -32,7 +32,7 @@ const maxXrefFlows = 25
 
 // NewXrefTool returns the tool answering cross-reference queries from the
 // project's index.
-func NewXrefTool(svc *index.Service) fantasy.AgentTool {
+func NewXrefTool(src *index.Sources) fantasy.AgentTool {
 	return fantasy.NewParallelAgentTool(
 		XrefToolName,
 		xrefDescription,
@@ -41,7 +41,7 @@ func NewXrefTool(svc *index.Service) fantasy.AgentTool {
 			if q == "" && !params.Check {
 				return fantasy.NewTextErrorResponse("query is required unless check is true"), nil
 			}
-			res, err := svc.Xref(ctx, index.XrefQuery{Text: q, Kind: params.Kind, Check: params.Check})
+			res, err := src.Xref(ctx, index.XrefQuery{Text: q, Kind: params.Kind, Check: params.Check})
 			if err != nil {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("cross-reference lookup failed: %v", err)), nil
 			}
@@ -107,6 +107,11 @@ func FormatXref(res index.XrefResult, limit int) string {
 		}
 		for _, issue := range f.Issues {
 			fmt.Fprintf(&b, "  ! %s\n", issue)
+		}
+		if i < len(res.Docs) {
+			for _, d := range res.Docs[i] {
+				fmt.Fprintf(&b, "  %-8s [%s] %s (doc_page %s:%s)\n", "docs", d.Source, d.Label(), d.Source, docRef(&d))
+			}
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")

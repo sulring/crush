@@ -13,7 +13,7 @@ import (
 
 // Version identifies the chunking rules. Bump it whenever a change would
 // split an unchanged file differently, so indexes re-chunk their files.
-const Version = 1
+const Version = 2
 
 // Target sizes of a chunk. Small siblings are merged up to these; larger
 // blocks are split.
@@ -147,6 +147,9 @@ type block struct {
 	start, end int
 	symbol     string
 	kind       Kind
+	// prefix is text put before the block's lines, such as the header
+	// of a table the block continues.
+	prefix string
 }
 
 func (b block) lines() int { return b.end - b.start }
@@ -251,7 +254,7 @@ func toChunks(lines []string, blocks []block) []Chunk {
 			EndLine:   end,
 			Symbol:    b.symbol,
 			Kind:      b.kind,
-			Text:      strings.Join(lines[start:end], "\n"),
+			Text:      b.prefix + strings.Join(lines[start:end], "\n"),
 		})
 	}
 	return chunks

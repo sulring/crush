@@ -22,6 +22,10 @@ type Query struct {
 	// ("api/**/*.groovy"), or under a directory ("client/src").
 	Path  string
 	Limit int
+	// Source picks what to search, across Sources: "code", "docs" (every
+	// documentation source), a documentation source's name, or "all"
+	// (the default).
+	Source string
 }
 
 // Hit is one search result.
@@ -38,6 +42,12 @@ type Hit struct {
 	// Refs summarizes the cross-service connections in the chunk: the
 	// endpoint it serves and how many call it, the queue it feeds.
 	Refs []string
+	// Page describes the documentation page a hit of a documentation
+	// source comes from.
+	Page *PageRef
+	// Version and Updated tell how current that page is.
+	Version int
+	Updated string
 }
 
 // Result is the outcome of a search.
@@ -102,7 +112,7 @@ func (s *Service) search(ctx context.Context, q Query, refresh bool) (Result, er
 	}
 
 	hits := fuse(keyword, semantic)
-	if !mentionsTests(q.Text) {
+	if !s.opts.Docs && !mentionsTests(q.Text) {
 		demoteTests(hits)
 	}
 	hits = capPerFile(hits, perFile)
@@ -124,6 +134,11 @@ func (s *Service) search(ctx context.Context, q Query, refresh bool) (Result, er
 		}
 	}
 
+	if s.opts.Docs {
+		res.Hits = s.docHits(ctx, hits)
+		res.Status, _ = s.Status(ctx)
+		return res, nil
+	}
 	for _, h := range hits {
 		snippet, ok := readLines(filepath.Join(s.opts.Root, filepath.FromSlash(h.Path)), h.StartLine, min(h.EndLine, h.StartLine+snippetLines-1))
 		if !ok {
@@ -142,6 +157,42 @@ func (s *Service) search(ctx context.Context, q Query, refresh bool) (Result, er
 	}
 	res.Status, _ = s.Status(ctx)
 	return res, nil
+}
+
+// docHits turns hits of a documentation source into results, with
+// snippets from the stored page text: the files themselves hold HTML.
+func (s *Service) docHits(ctx context.Context, hits []fused) []Hit {
+	pages := map[string]*pageRow{}
+	var out []Hit
+	for _, h := range hits {
+		p, ok := pages[h.Path]
+		if !ok {
+			row, found, err := s.store.page(ctx, h.Path, true)
+			if err != nil || !found {
+				pages[h.Path] = nil
+				continue
+			}
+			p = &row
+			pages[h.Path] = p
+		}
+		if p == nil {
+			continue
+		}
+		ref := s.ref(*p)
+		out = append(out, Hit{
+			Path:      h.Path,
+			StartLine: h.StartLine,
+			EndLine:   h.EndLine,
+			Symbol:    h.Symbol,
+			Snippet:   pageLines(p.Markdown, h.StartLine, min(h.EndLine, h.StartLine+snippetLines-1)),
+			Keyword:   h.keyword,
+			Semantic:  h.semantic,
+			Page:      &ref,
+			Version:   p.Version,
+			Updated:   p.Updated,
+		})
+	}
+	return out
 }
 
 func (s *Service) searchVectors(ctx context.Context, text string, k int) ([]hit, error) {

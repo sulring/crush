@@ -2020,6 +2020,8 @@ func prettifyToolName(name string) string {
 		return "Codebase Search"
 	case tools.XrefToolName:
 		return "Cross References"
+	case tools.DocPageToolName:
+		return "Doc Page"
 	case tools.ViewToolName:
 		return "View"
 	case tools.WriteToolName:

@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>dateFilter</title>
+</head>
+<body>
+<p style="text-align: left;"><span>Dieser Filter formatiert Datums- und Zeitobjekte in einer <em>timeZone</em>. Er lässt sich mit der <a href="/spaces/DOC/pages/200/now">now</a> Funktion kombinieren.</span></p><div role="region" aria-label="Info" class="confluence-information-macro confluence-information-macro-information conf-macro output-block" data-hasbody="true" data-macro-name="info"><span role="presentation" class="aui-icon aui-icon-small aui-iconfont-info-filled confluence-information-macro-icon"></span><div class="confluence-information-macro-body"><p>Die Standard-Zeitzone ist <em>UTC</em>.</p></div></div><h2 id="date-Syntax">Syntax</h2><div class="code panel pdl conf-macro output-block" style="border-width: 1px;" data-hasbody="true" data-macro-name="code"><div class="codeContent panelContent pdl">
+<pre class="syntaxhighlighter-pre" data-syntaxhighlighter-params="brush: java; gutter: false">{{ value | dateFilter(&quot;yyyy-MM-dd&quot;, timeZone=&quot;GMT&quot;) }}
+{{ a &gt; b }}</pre>
+</div></div><h2 id="date-Parameter">Parameter</h2><div class="table-wrap"><table class="relative-table wrapped confluenceTable"><colgroup><col style="width: 16%;"/><col style="width: 84%;"/></colgroup><tbody><tr><th scope="col" class="confluenceTh">Parameter</th><th scope="col" class="confluenceTh">Beschreibung</th></tr><tr><td class="confluenceTd">format</td><td class="confluenceTd"><p>Das Zielformat.</p><p>Optionaler Parameter</p></td></tr><tr><td class="confluenceTd">timeZone</td><td class="confluenceTd"><p>Eine <em>ZoneId</em> wie <em>Europe/Berlin</em>.</p></td></tr></tbody></table></div><p><span class="confluence-embedded-file-wrapper"><img class="confluence-embedded-image" src="/download/attachments/101/shot.png?version=1" data-linked-resource-default-alias="shot.png" alt=""></span></p>
+</body>
+</html>

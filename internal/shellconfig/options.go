@@ -413,7 +413,11 @@ func optionMemory(options map[string]any, args []string, stderr io.Writer) error
 // to options.index.embedding.
 func optionIndex(options map[string]any, args []string, stderr io.Writer) error {
 	const usageText = "usage: option index <enabled|max-files|max-file-size|exclude|embedding-provider|embedding-model|" +
-		"embedding-dimensions|embedding-query-prefix|embedding-batch-size|embedding-concurrency|xref|xref-disable|xref-rule> <value>"
+		"embedding-dimensions|embedding-query-prefix|embedding-batch-size|embedding-concurrency|xref|xref-disable|xref-rule> <value>\n" +
+		"       option index docs [name] <path>"
+	if len(args) >= 4 && args[2] == "docs" {
+		return optionIndexDocs(options, args[3:], stderr)
+	}
 	if len(args) != 4 {
 		return usage(stderr, usageText)
 	}
@@ -468,6 +472,32 @@ func optionIndex(options map[string]any, args []string, stderr io.Writer) error 
 	}
 
 	slog.Info("Index option set in shell config", "key", key, "value", value)
+	return nil
+}
+
+// optionIndexDocs adds a documentation source: option index docs [name]
+// <path>.
+func optionIndexDocs(options map[string]any, args []string, stderr io.Writer) error {
+	var name, path string
+	switch len(args) {
+	case 1:
+		path = args[0]
+	case 2:
+		name, path = args[0], args[1]
+	default:
+		return usage(stderr, "usage: option index docs [name] <path>")
+	}
+	if strings.TrimSpace(path) == "" {
+		return usage(stderr, "option index docs requires a path")
+	}
+	src := map[string]any{"path": path}
+	if name != "" {
+		src["name"] = name
+	}
+	idx := childMap(options, "index")
+	list, _ := idx["docs"].([]any)
+	idx["docs"] = append(list, src)
+	slog.Info("Index documentation source set in shell config", "name", name, "path", path)
 	return nil
 }
 

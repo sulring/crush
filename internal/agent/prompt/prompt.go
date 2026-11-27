@@ -39,8 +39,8 @@ type Prompt struct {
 	// memory reports, at Build time, whether the personal memory is on
 	// and its index. Nil means the prompt has no memory.
 	memory func(ctx context.Context) (enabled bool, index string)
-	// indexEnabled reports whether the agent has the codebase_search tool.
-	indexEnabled bool
+	// index tells which search tools the agent has.
+	index IndexInfo
 }
 
 type PromptDat struct {
@@ -66,6 +66,13 @@ type PromptDat struct {
 	MemoryIndex   string
 	// IndexEnabled reports whether the codebase_search tool is available.
 	IndexEnabled bool
+	// IndexCode reports whether it searches the project's code, and
+	// IndexXref whether the xref tool is available.
+	IndexCode bool
+	IndexXref bool
+	// DocSources names the documentation sources codebase_search and
+	// doc_page read.
+	DocSources []string
 }
 
 type ContextFile struct {
@@ -134,11 +141,22 @@ func WithMemory(fn func(ctx context.Context) (enabled bool, index string)) Optio
 	}
 }
 
-// WithIndex tells the prompt whether the codebase_search tool is
-// available.
-func WithIndex(enabled bool) Option {
+// IndexInfo describes the search tools an agent has.
+type IndexInfo struct {
+	// Search is codebase_search, over the project, the docs or both.
+	Search bool
+	// Code reports whether the project itself is indexed.
+	Code bool
+	// Xref is the xref tool.
+	Xref bool
+	// Docs names the documentation sources.
+	Docs []string
+}
+
+// WithIndex tells the prompt which search tools are available.
+func WithIndex(info IndexInfo) Option {
 	return func(p *Prompt) {
-		p.indexEnabled = enabled
+		p.index = info
 	}
 }
 
@@ -315,7 +333,10 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 		AvailSkillXML: availSkillXML,
 		CanWrite:      p.canWrite,
 		ToolNames:     p.toolNames,
-		IndexEnabled:  p.indexEnabled,
+		IndexEnabled:  p.index.Search,
+		IndexCode:     p.index.Code,
+		IndexXref:     p.index.Xref,
+		DocSources:    p.index.Docs,
 	}
 	if p.memory != nil {
 		data.MemoryEnabled, data.MemoryIndex = p.memory(ctx)

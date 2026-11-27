@@ -292,6 +292,21 @@ option index xref-rule '{"kind":"command","role":"consumer","pattern":"@Cmd\\(\"
 	require.Equal(t, "command", rule["kind"])
 	require.Equal(t, `@Cmd\("(?P<key>[^"]+)`, rule["pattern"])
 
+	jsonBytes, err = LoadShellConfig(t.Context(), path, []byte(`
+option index docs wiki /srv/docs/confluence
+option index docs ./handbook
+`))
+	require.NoError(t, err)
+	result = nil
+	require.NoError(t, json.Unmarshal(jsonBytes, &result))
+	docsList := result["options"].(map[string]any)["index"].(map[string]any)["docs"].([]any)
+	require.Equal(t, []any{
+		map[string]any{"name": "wiki", "path": "/srv/docs/confluence"},
+		map[string]any{"path": "./handbook"},
+	}, docsList)
+	_, err = LoadShellConfig(t.Context(), path, []byte(`option index docs a b c`))
+	require.Error(t, err)
+
 	_, err = LoadShellConfig(t.Context(), path, []byte(`option index xref-rule 'not json'`))
 	require.Error(t, err)
 	_, err = LoadShellConfig(t.Context(), path, []byte(`option index max-files lots`))

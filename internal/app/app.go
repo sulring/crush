@@ -70,8 +70,9 @@ type App struct {
 
 	LSPManager *lsp.Manager
 
-	// Index is the working directory's search index, nil when off.
-	Index *index.Service
+	// Index holds the working directory's search index and the
+	// documentation sources; nil when there are none.
+	Index *index.Sources
 
 	Skills *skills.Manager
 

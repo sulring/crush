@@ -16,6 +16,9 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/charmbracelet/crush/internal/index/chunk"
+	"github.com/charmbracelet/crush/internal/index/docs"
+	"github.com/charmbracelet/crush/internal/index/xref"
+	"github.com/charmbracelet/crush/internal/redact"
 	"github.com/zeebo/xxh3"
 )
 
@@ -118,6 +121,9 @@ func (s *Service) scan(ctx context.Context) error {
 	defer s.scanning.Store(false)
 	s.needRescan.Store(false)
 	s.resetModules()
+	if s.layout != nil {
+		s.layout.Reset()
+	}
 
 	known, err := s.store.files(ctx)
 	if err != nil {
@@ -154,6 +160,9 @@ func (s *Service) scan(ctx context.Context) error {
 		if !d.Type().IsRegular() || s.skipFile(p, rel) {
 			return nil
 		}
+		if s.layout != nil && s.layout.Classify(p) == docs.Skip {
+			return nil
+		}
 		count++
 		if count > s.opts.MaxFiles {
 			tooMany = true
@@ -164,7 +173,9 @@ func (s *Service) scan(ctx context.Context) error {
 			return nil
 		}
 		seen[rel] = true
-		if f, ok := known[rel]; ok && f.Size == info.Size() && f.MtimeNS == info.ModTime().UnixNano() {
+		// A doc page also depends on its metadata and the titles above
+		// it, so its stat alone does not tell; indexDoc compares hashes.
+		if f, ok := known[rel]; ok && !s.opts.Docs && f.Size == info.Size() && f.MtimeNS == info.ModTime().UnixNano() {
 			return nil
 		}
 		changed++
@@ -208,6 +219,9 @@ func (s *Service) watch(dir string) {
 
 // indexFile re-indexes one file if its content changed.
 func (s *Service) indexFile(ctx context.Context, abs, rel string, info fs.FileInfo, priority int) error {
+	if s.opts.Docs {
+		return s.indexDoc(ctx, abs, rel, info, priority)
+	}
 	if info.Size() > s.opts.MaxFileSize {
 		return s.store.deleteFiles(ctx, []string{rel})
 	}
@@ -247,7 +261,62 @@ func (s *Service) indexFile(ctx context.Context, abs, rel string, info fs.FileIn
 			Body:        c.Text + "\n" + expandIdentifiers(c.Symbol+"\n"+c.Text),
 		}
 	}
-	return s.store.replaceFile(ctx, row, rows, refs)
+	return s.store.replaceFile(ctx, row, rows, refs, nil)
+}
+
+// indexDoc re-indexes a documentation page or attachment if anything it
+// is built from changed. Credentials in its text are masked before it is
+// stored or embedded.
+func (s *Service) indexDoc(ctx context.Context, abs, rel string, info fs.FileInfo, priority int) error {
+	if info.Size() > s.opts.MaxFileSize {
+		return s.store.deleteFiles(ctx, []string{rel})
+	}
+	page, fp, err := s.layout.Load(abs, s.opts.MaxFileSize)
+	if err != nil {
+		return s.store.deleteFiles(ctx, []string{rel})
+	}
+	row := fileRow{
+		Path:     rel,
+		Size:     info.Size(),
+		MtimeNS:  info.ModTime().UnixNano(),
+		Hash:     hashBytes(fp),
+		Priority: priority,
+		Source:   sourceDocs,
+		Label:    page.Label(),
+	}
+	if f, ok, err := s.store.file(ctx, rel); err != nil {
+		return err
+	} else if ok && f.Hash == row.Hash {
+		return s.store.touchFile(ctx, row)
+	}
+	text := redact.MaskPatterns(page.Markdown)
+	if page.Kind == docs.KindAttachment && !indexable([]byte(text)) {
+		return s.store.deleteFiles(ctx, []string{rel})
+	}
+	parent := ""
+	if page.Parent != "" {
+		parent, _ = s.rel(page.Parent)
+	}
+	chunks := chunk.Split(page.TextName, []byte(text))
+	label := page.Label()
+	rows := make([]chunkRow, len(chunks))
+	for i, c := range chunks {
+		et := chunk.EmbeddingText(label, c)
+		rows[i] = chunkRow{
+			StartLine:   c.StartLine,
+			EndLine:     c.EndLine,
+			Symbol:      c.Symbol,
+			Kind:        string(c.Kind),
+			ContentHash: hashBytes([]byte(et)),
+			EmbedText:   et,
+			Body:        c.Text + "\n" + expandIdentifiers(c.Symbol+"\n"+c.Text),
+		}
+	}
+	return s.store.replaceFile(ctx, row, rows, xref.Result{}, &pageRow{
+		Path: rel, Kind: page.Kind, PageID: page.ID, Title: page.Title, Breadcrumbs: page.Breadcrumbs,
+		URL: page.URL, Version: page.Version, Updated: page.Updated, Space: page.Space, Labels: page.Labels,
+		Markdown: text, Links: page.Links, Attachments: page.Attachments, Parent: parent,
+	})
 }
 
 // applyChanges re-indexes changed paths, absolute or relative to the

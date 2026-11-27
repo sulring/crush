@@ -16,9 +16,10 @@ var codebaseSearchDescription string
 const CodebaseSearchToolName = "codebase_search"
 
 type CodebaseSearchParams struct {
-	Query string `json:"query" description:"What to look for, as a question or a description of the code; include likely names if known"`
-	Path  string `json:"path,omitempty" description:"Optional directory or glob, relative to the working directory, to search within (e.g. api, client/src, **/*.groovy)"`
-	Limit int    `json:"limit,omitempty" description:"Maximum number of results (default 10, max 30)"`
+	Query  string `json:"query" description:"What to look for, as a question or a description of the code; include likely names if known"`
+	Path   string `json:"path,omitempty" description:"Optional directory or glob, relative to the working directory, to search within (e.g. api, client/src, **/*.groovy)"`
+	Source string `json:"source,omitempty" description:"What to search: all (default), code, docs, or the name of one documentation source"`
+	Limit  int    `json:"limit,omitempty" description:"Maximum number of results (default 10, max 30)"`
 }
 
 // CodebaseSearchResponseMetadata summarizes a search for the transcript.
@@ -29,25 +30,59 @@ type CodebaseSearchResponseMetadata struct {
 }
 
 // NewCodebaseSearchTool returns the tool searching the project's local
-// index. It only reads the index and files the agent could read anyway,
-// so it asks no permission.
-func NewCodebaseSearchTool(svc *index.Service) fantasy.AgentTool {
+// index and the documentation sources. It only reads indexes of files
+// the agent could read anyway, so it asks no permission.
+func NewCodebaseSearchTool(src *index.Sources) fantasy.AgentTool {
+	desc := codebaseSearchDescription
+	if names := src.DocNames(); len(names) > 0 {
+		desc += "\n<documentation_sources>\nDocumentation indexed next to the code: " + strings.Join(names, ", ") +
+			". Doc results show where the page sits (breadcrumbs), its version or date, and its path; read a whole page with doc_page.\n</documentation_sources>\n"
+	}
 	return fantasy.NewParallelAgentTool(
 		CodebaseSearchToolName,
-		codebaseSearchDescription,
+		desc,
 		func(ctx context.Context, params CodebaseSearchParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			q := strings.TrimSpace(params.Query)
 			if q == "" {
 				return fantasy.NewTextErrorResponse("query is required"), nil
 			}
-			res, err := svc.Search(ctx, index.Query{Text: q, Path: params.Path, Limit: params.Limit})
+			sections, err := src.Search(ctx, index.Query{Text: q, Path: params.Path, Limit: params.Limit, Source: params.Source})
 			if err != nil {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("search failed: %v", err)), nil
 			}
-			meta := CodebaseSearchResponseMetadata{Query: q, Results: len(res.Hits), Semantic: res.Semantic}
-			return fantasy.WithResponseMetadata(fantasy.NewTextResponse(formatSearchResult(res)), meta), nil
+			meta := CodebaseSearchResponseMetadata{Query: q}
+			for _, sec := range sections {
+				meta.Results += len(sec.Hits)
+				meta.Semantic = meta.Semantic || sec.Semantic
+			}
+			return fantasy.WithResponseMetadata(fantasy.NewTextResponse(FormatSearch(sections)), meta), nil
 		},
 	)
+}
+
+// FormatSearch renders search results for the agent: one section per
+// index when there are several.
+func FormatSearch(sections []index.Section) string {
+	if len(sections) == 1 && sections[0].Err == nil {
+		return formatSearchResult(sections[0].Result)
+	}
+	var b strings.Builder
+	for i, sec := range sections {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		title := "Code"
+		if sec.Source != "code" {
+			title = "Docs: " + sec.Source
+		}
+		b.WriteString("## " + title + "\n\n")
+		if sec.Err != nil {
+			fmt.Fprintf(&b, "Search failed: %v", sec.Err)
+			continue
+		}
+		b.WriteString(formatSearchResult(sec.Result))
+	}
+	return b.String()
 }
 
 func formatSearchResult(res index.Result) string {
@@ -58,6 +93,10 @@ func formatSearchResult(res index.Result) string {
 	for i, h := range res.Hits {
 		if i > 0 {
 			b.WriteString("\n\n")
+		}
+		if h.Page != nil {
+			formatDocHit(&b, h)
+			continue
 		}
 		fmt.Fprintf(&b, "%s:%d-%d", h.Path, h.StartLine, h.EndLine)
 		if h.Symbol != "" {
@@ -78,6 +117,51 @@ func formatSearchResult(res index.Result) string {
 		b.WriteString(note)
 	}
 	return b.String()
+}
+
+// formatDocHit renders a documentation result: where the page sits, how
+// current it is, the section, and its text.
+func formatDocHit(b *strings.Builder, h index.Hit) {
+	p := h.Page
+	fmt.Fprintf(b, "[%s] %s", p.Source, p.Label())
+	var about []string
+	if p.ID != "" {
+		about = append(about, "id "+p.ID)
+	}
+	if h.Version > 0 {
+		about = append(about, fmt.Sprintf("v%d", h.Version))
+	}
+	if h.Updated != "" {
+		about = append(about, "updated "+h.Updated)
+	}
+	if len(about) > 0 {
+		fmt.Fprintf(b, "  (%s)", strings.Join(about, ", "))
+	}
+	if section := docSection(h.Symbol, p.Title); section != "" {
+		fmt.Fprintf(b, "\n  section: %s", section)
+	}
+	fmt.Fprintf(b, "\n  doc_page: %s:%s, lines %d-%d", p.Source, docRef(p), h.StartLine, h.EndLine)
+	b.WriteString("\n```markdown\n")
+	b.WriteString(h.Snippet)
+	if h.EndLine-h.StartLine+1 > strings.Count(h.Snippet, "\n")+1 {
+		b.WriteString("\n…")
+	}
+	b.WriteString("\n```")
+}
+
+// docSection is a chunk's heading path without the page title it starts
+// with.
+func docSection(symbol, title string) string {
+	symbol = strings.TrimPrefix(symbol, title)
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(symbol), ">"))
+}
+
+// docRef is how doc_page finds a page again: its ID, or its path.
+func docRef(p *index.PageRef) string {
+	if p.ID != "" {
+		return p.ID
+	}
+	return p.Path
 }
 
 // searchNote tells the agent how complete the search was.

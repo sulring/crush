@@ -1,0 +1,1 @@
+<mxfile host="drawio"><diagram name="Overview" id="a"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="api" vertex="1" parent="1"/><mxCell id="3" value="&lt;b&gt;playout&lt;/b&gt;&lt;br&gt;service" vertex="1" parent="1"/><mxCell id="4" value="schedule.updated" edge="1" parent="1"/></root></mxGraphModel></diagram></mxfile>
