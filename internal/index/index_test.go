@@ -273,6 +273,40 @@ func TestEmbeddingFailuresBackOffWithoutLosingKeywordSearch(t *testing.T) {
 	require.NotEmpty(t, res.Status.EmbedErr)
 }
 
+// firewalledEmbedder refuses texts holding markup with a 403, as a web
+// application firewall in front of an embedding server does.
+type firewalledEmbedder struct {
+	fakeEmbedder
+}
+
+func (f *firewalledEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	for _, t := range texts {
+		if strings.Contains(t, "<xml>") {
+			return nil, &StatusError{Code: http.StatusForbidden, Msg: "<html>403 Forbidden</html>"}
+		}
+	}
+	return f.fakeEmbedder.Embed(ctx, texts)
+}
+
+func TestEmbeddingSkipsTextsAFirewallRefuses(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "a.ts", auth)
+	for i := range 3 {
+		writeFile(t, root, fmt.Sprintf("feed%d.groovy", i), fmt.Sprintf("class Feed%d {\n  def body = '<xml>feed %d</xml>'\n}\n", i, i))
+	}
+	emb := &firewalledEmbedder{}
+	s := newTestService(t, root, emb)
+	s.opts.BatchSize, s.opts.Concurrency = 1, 1
+	require.NoError(t, s.Sync(t.Context(), time.Second, nil))
+
+	st, err := s.Status(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, st.EmbedErr)
+	res, err := s.Search(t.Context(), Query{Text: "refresh access token"})
+	require.NoError(t, err)
+	require.True(t, res.Semantic)
+}
+
 func TestChangeQueueReindexesNotifiedFiles(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "a.ts", auth)

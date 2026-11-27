@@ -39,8 +39,9 @@ func (s *Service) embedLoop(ctx context.Context) {
 }
 
 // embedPending embeds one round of pending texts, BatchSize ×
-// Concurrency of them, and returns how many it stored. An error means
-// the server failed every request, so the caller should back off.
+// Concurrency of them, and returns how many it is done with, stored or
+// skipped. An error means the server failed every request, so the
+// caller should back off.
 func (s *Service) embedPending(ctx context.Context) (int, error) {
 	s.errMu.Lock()
 	skip := make(map[string]bool, len(s.skipEmbed))
@@ -79,11 +80,34 @@ func (s *Service) embedPending(ctx context.Context) (int, error) {
 	wg.Wait()
 
 	if failures == batches {
-		s.setEmbedErr(lastErr)
-		return 0, lastErr
+		if !s.serverAccepts(ctx) {
+			s.setEmbedErr(lastErr)
+			return 0, lastErr
+		}
+		// The server embeds a plain text but refused all of these, as a
+		// web application firewall in front of it does for markup or
+		// URLs (with a 403, which alone would read as a missing
+		// permission). Skip them so the rest of the queue gets through.
+		skipped := 0
+		for _, j := range jobs {
+			if !s.vecs.Load().has(j.Hash) {
+				s.skip(j.Hash, lastErr)
+				skipped++
+			}
+		}
+		s.setEmbedErr(nil)
+		return stored + skipped, nil
 	}
 	s.setEmbedErr(nil)
 	return stored, nil
+}
+
+// serverAccepts reports whether the embedding server embeds a short
+// plain text, telling texts it refuses apart from a server that is down
+// or refuses every request.
+func (s *Service) serverAccepts(ctx context.Context) bool {
+	_, err := s.opts.Embedder.Embed(ctx, []string{"ping"})
+	return err == nil
 }
 
 // embedBatch embeds and stores one batch. When the batch fails but the
