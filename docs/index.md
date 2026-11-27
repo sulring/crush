@@ -251,9 +251,13 @@ A source can hold:
     children/Child_456/…
   ```
 
-  Every `metadata.json` field is optional. `version` may be a number or
-  Confluence's `{"number": 7}`; attachments are matched to saved files even
-  when the crawler changed their names. `content_files` lists the content
+  Every `metadata.json` field is optional, and the usual spellings work, as
+  do Confluence's REST shapes copied as they are: `version` as a number or
+  `{"number", "when"}`; the date as `updated`, `when` or `last_modified`; the
+  space as `space`, `space_key` or `{"key"}`; labels as strings or
+  `{"results": [{"name"}]}`. Attachments may name their saved file (`file`,
+  `filename`, `saved_as`, `path`); otherwise they are matched to saved files
+  by name, even when the crawler changed it. `content_files` lists the content
   file names to look for, in order, if yours differ.
 
 Confluence markup, rendered (`body.view`) or in storage format

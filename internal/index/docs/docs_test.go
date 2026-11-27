@@ -210,3 +210,50 @@ func TestCodeTerms(t *testing.T) {
 	}, terms)
 	require.Empty(t, CodeTerms("Deployment guide", "Just prose here."))
 }
+
+func TestParseMetadataShapes(t *testing.T) {
+	t.Parallel()
+	// Fields flattened by a crawler.
+	m := parseMetadata([]byte(`{
+		"id": "7", "title": "Deploy", "version": 3, "when": "2026-11-20T09:00:00.000+01:00",
+		"space_key": "DOC", "labels": ["ops", "howto"],
+		"attachments": [{"title": "Shot 1.png", "filename": "Shot_1.png", "mediaType": "image/png", "fileSize": 12}]
+	}`))
+	require.Equal(t, "7", m.ID)
+	require.Equal(t, 3, m.Version)
+	require.Equal(t, "2026-11-20T09:00:00.000+01:00", m.Updated)
+	require.Equal(t, "DOC", m.Space)
+	require.Equal(t, []string{"ops", "howto"}, m.Labels)
+	require.Equal(t, []Attachment{{Title: "Shot 1.png", File: "Shot_1.png", MediaType: "image/png", FileSize: 12}}, m.Attachments)
+
+	// Confluence's REST shapes kept as they are.
+	m = parseMetadata([]byte(`{
+		"id": 8, "title": "Ops",
+		"version": {"number": 9, "when": "2026-10-01T10:00:00.000Z"},
+		"space": {"key": "OPS", "name": "Operations"},
+		"metadata": {"labels": {"results": [{"prefix": "global", "name": "runbook"}]}},
+		"attachments": {"results": [{"title": "a.json", "extensions": {"mediaType": "application/json", "fileSize": 5}}]}
+	}`))
+	require.Equal(t, "8", m.ID)
+	require.Equal(t, 9, m.Version)
+	require.Equal(t, "2026-10-01T10:00:00.000Z", m.Updated)
+	require.Equal(t, "OPS", m.Space)
+	require.Equal(t, []string{"runbook"}, m.Labels)
+	require.Equal(t, []Attachment{{Title: "a.json", MediaType: "application/json", FileSize: 5}}, m.Attachments)
+
+	// Garbage is not an error, just no metadata.
+	require.Equal(t, &metadata{}, parseMetadata([]byte(`not json`)))
+}
+
+func TestAttachmentFileNamedInMetadata(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, AttachmentsDir), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, AttachmentsDir, "x-1.png"), []byte("x"), 0o644))
+	got := resolveAttachments(dir, []Attachment{
+		{Title: "Diagram (final).png", File: "x-1.png"},
+		{Title: "x 1.png", File: "missing.png"},
+	})
+	require.Equal(t, "attachments/x-1.png", got[0].File, "the saved name from metadata wins")
+	require.Equal(t, "attachments/x-1.png", got[1].File, "a missing file falls back to matching the title")
+}

@@ -7,11 +7,9 @@ package docs
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -22,7 +20,7 @@ import (
 // Version identifies the conversion rules. Bump it whenever a change
 // would turn an unchanged page into different text, so indexes convert
 // their pages again.
-const Version = 1
+const Version = 2
 
 // MetadataFile marks a page bundle directory.
 const MetadataFile = "metadata.json"
@@ -90,58 +88,18 @@ func (p Page) Label() string {
 	return strings.Join(append(slices.Clone(p.Breadcrumbs), p.Title), " › ")
 }
 
-// metadata is a bundle's metadata.json. Every field is optional.
+// metadata is a bundle's metadata.json. Every field is optional; see
+// parseMetadata for the spellings accepted.
 type metadata struct {
-	ID          flexString   `json:"id"`
-	Title       string       `json:"title"`
-	URL         string       `json:"url"`
-	Version     flexInt      `json:"version"`
-	Updated     string       `json:"updated"`
-	Space       string       `json:"space"`
-	Labels      []string     `json:"labels"`
-	Breadcrumbs []string     `json:"breadcrumbs"`
-	Attachments []Attachment `json:"attachments"`
-}
-
-// flexString accepts a JSON string or number.
-type flexString string
-
-func (f *flexString) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err == nil {
-		*f = flexString(s)
-		return nil
-	}
-	var n json.Number
-	if err := json.Unmarshal(b, &n); err != nil {
-		return nil //nolint:nilerr // Ignore values of other types.
-	}
-	*f = flexString(n.String())
-	return nil
-}
-
-// flexInt accepts a JSON number, a numeric string, or an object with a
-// number field ({"number": 7}, as Confluence returns versions).
-type flexInt int
-
-func (f *flexInt) UnmarshalJSON(b []byte) error {
-	var n int
-	if err := json.Unmarshal(b, &n); err == nil {
-		*f = flexInt(n)
-		return nil
-	}
-	var s string
-	if err := json.Unmarshal(b, &s); err == nil {
-		n, _ = strconv.Atoi(s)
-		*f = flexInt(n)
-		return nil
-	}
-	var obj struct {
-		Number int `json:"number"`
-	}
-	_ = json.Unmarshal(b, &obj)
-	*f = flexInt(obj.Number)
-	return nil
+	ID          string
+	Title       string
+	URL         string
+	Version     int
+	Updated     string
+	Space       string
+	Labels      []string
+	Breadcrumbs []string
+	Attachments []Attachment
 }
 
 // FileKind says what a file of a documentation tree is.
@@ -221,7 +179,7 @@ func (l *Layout) meta(dir string) *metadata {
 	l.mu.Unlock()
 	m := &metadata{}
 	if b, err := os.ReadFile(filepath.Join(dir, MetadataFile)); err == nil {
-		_ = json.Unmarshal(b, m)
+		m = parseMetadata(b)
 	}
 	l.mu.Lock()
 	l.metas[dir] = m
@@ -380,8 +338,8 @@ func (l *Layout) loadPage(abs string) (Page, []byte, error) {
 		raw, _ := os.ReadFile(filepath.Join(dir, MetadataFile))
 		fp.Write(raw)
 		m := l.meta(dir)
-		p.ID, p.Title, p.URL = string(m.ID), strings.TrimSpace(m.Title), m.URL
-		p.Version, p.Updated, p.Space, p.Labels = int(m.Version), m.Updated, m.Space, m.Labels
+		p.ID, p.Title, p.URL = m.ID, m.Title, m.URL
+		p.Version, p.Updated, p.Space, p.Labels = m.Version, m.Updated, m.Space, m.Labels
 		p.Attachments = resolveAttachments(dir, m.Attachments)
 	}
 
@@ -531,6 +489,12 @@ func resolveAttachments(dir string, atts []Attachment) []Attachment {
 	out := make([]Attachment, len(atts))
 	for i, a := range atts {
 		out[i] = a
+		if a.File != "" {
+			// Trust a named file only if it is there.
+			if _, ok := files[normName(filepath.Base(a.File))]; !ok {
+				a.File = ""
+			}
+		}
 		if a.File == "" {
 			a.File = files[normName(a.Title)]
 		}
