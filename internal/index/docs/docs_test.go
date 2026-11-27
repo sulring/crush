@@ -241,6 +241,25 @@ func TestParseMetadataShapes(t *testing.T) {
 	require.Equal(t, []string{"runbook"}, m.Labels)
 	require.Equal(t, []Attachment{{Title: "a.json", MediaType: "application/json", FileSize: 5}}, m.Attachments)
 
+	// The fields as a crawler writes them from the REST API, with nulls
+	// for what is missing.
+	m = parseMetadata([]byte(`{
+		"id": "9", "title": "Dash", "version": 2, "url": "https://wiki.example.org/x",
+		"updated": "2026-10-28T11:32:04.123+01:00", "space": "CoDisHelp", "labels": [],
+		"attachments": [
+			{"title": "Shot 1.png", "mediaType": "image/png", "fileSize": 3, "file": "Shot_1.png"},
+			{"title": "lost.json", "mediaType": "application/json", "fileSize": 4, "file": null}
+		]
+	}`))
+	require.Equal(t, "2026-10-28T11:32:04.123+01:00", m.Updated)
+	require.Equal(t, "CoDisHelp", m.Space)
+	require.Empty(t, m.Labels)
+	require.Equal(t, "Shot_1.png", m.Attachments[0].File)
+	require.Empty(t, m.Attachments[1].File)
+	m = parseMetadata([]byte(`{"id": "10", "version": 1, "updated": null, "space": null, "labels": []}`))
+	require.Empty(t, m.Updated)
+	require.Empty(t, m.Space)
+
 	// Garbage is not an error, just no metadata.
 	require.Equal(t, &metadata{}, parseMetadata([]byte(`not json`)))
 }
